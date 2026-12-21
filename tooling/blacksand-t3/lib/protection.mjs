@@ -22,6 +22,8 @@ export function parsePolicy(text) {
     Object.keys(r.parents).length && Object.entries(r.parents).every(([pkg, p]) =>
       exact(pkg) && digest(p.integrity) && p.range.trim() &&
       (!p.patch || (!p.existingPatch && /^[a-z0-9-]+\.patch$/.test(p.patch))) &&
+      (p.serverTarPatch === undefined || (r.source === "tar@7.5.22" && r.pkg === "tar@8.1.9" &&
+        pkg === "app-builder-lib@26.16.1" && p.existingPatch && /^[a-f0-9]{64}$/.test(p.serverTarPatch))) &&
       (!p.existingPatch || /^[a-f0-9]{64}$/.test(p.existingPatch)));
   if (Object.keys(rules).sort().join() !== "reviews,revokedPackages,revokedReleases" ||
       !rules.revokedReleases.every(sha => /^[a-f0-9]{40}$/.test(sha)) ||

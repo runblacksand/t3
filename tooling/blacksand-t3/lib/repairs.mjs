@@ -3,7 +3,7 @@
 import { dependencyAgeGate, lockIdentities, npmMeta, pool, registryIntegrity } from "./gates.mjs";
 import { parseLockfile, reachablePackages, splitPackage, withoutPeers } from "./lockfile.mjs";
 import { assess, matches, policy, requireSafe } from "./protection.mjs";
-import { expectedPackages } from "./resolution.mjs";
+import { expectedPackages, serverTarPin } from "./resolution.mjs";
 import { compareVersions, lineOf, parseVersion, satisfies } from "./semver.mjs";
 
 // Preserve one shortest path for reporting, but check every incoming edge.
@@ -68,7 +68,8 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
   const proposals = await pool(targets, 6, async selector => {
     const { name, version: old } = splitPackage(selector);
     if (!stable(old) || !chains.has(selector) || old.startsWith("0.0.") || lock.patched.has(selector) || lock.patched.has(name)) return;
-    const ranges = [...(lock.constraints.get(selector) ?? [])];
+    const serverTar = !only && selector === "tar@7.5.22" && serverTarPin(lock, selector);
+    const ranges = serverTar ? [] : [...(lock.constraints.get(selector) ?? [])];
     if (ranges.some(range => range === old || range === "=" + old)) return;
     const incoming = parents.get(selector) ?? [];
     const manifest = async pkg => {
@@ -85,9 +86,10 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
       const required = findings.some(([, level]) => level === "HIGH" || level === "CRITICAL");
       const previous = new Set(findings.map(([id]) => id));
       // A reviewed major is a last resort for a specific transitive edge set.
-      // It never overrides a workspace constraint, peer or patched source.
+      // The sole direct pin has its own mandatory manifest and source edits.
       const review = !only && !ranges.length && policy.reviews.find(r => r.scope === "migration" &&
         r.source === selector && r.sourceIntegrity === locked.get(selector) && Date.parse(r.expires) > now);
+      if (serverTar && (review?.pkg !== "tar@8.1.9" || !incoming.length)) return;
       const migration = review && splitPackage(review.pkg).version;
       const candidates = Object.keys(pack.versions).filter(v => stable(v) && (lineOf(v) === lineOf(old) || v === migration) &&
         compareVersions(v, old) > 0 && !pack.versions[v].deprecated && ranges.every(range => accepts(range, v)) &&
@@ -101,7 +103,9 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
         const info = await manifest(parent);
         const constraints = [info?.optionalDependencies?.[name] ?? info?.dependencies?.[name], info?.peerDependencies?.[name]].filter(Boolean);
         if (!constraints.length) return;
-        const approved = review && review.parents[parent];
+        const reviewed = review && review.parents[parent];
+        const approved = serverTar && reviewed?.serverTarPatch
+          ? { ...reviewed, existingPatch: reviewed.serverTarPatch } : reviewed;
         if (approved && locked.get(parent) === approved.integrity && constraints.length === 1 &&
             info.dependencies?.[name] === approved.range && !info.peerDependencies?.[name] &&
             !lock.patched.has(splitPackage(parent).name) && lock.patched.get(parent) === approved.existingPatch) {
@@ -112,6 +116,7 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
       if (!ranges.length) return;
       for (const version of candidates.sort(compareVersions)) {
         const migrating = version === migration;
+        if (serverTar && !migrating) continue;
         if (migrating ? !incoming.every(([parent]) => parents[parent]) : !ranges.every(range => accepts(range, version))) continue;
         const pkg = name + "@" + version;
         const fix = pack.versions[version];
@@ -127,7 +132,7 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
         if (migrating && (locked.has(pkg) || integrity !== review.integrity)) continue;
         const gate = await dependencyAgeGate(new Map([[selector, locked.get(selector)]]), new Map([[pkg, integrity]]),
           { meta, now, migrations: migrating ? [review] : [] });
-        if (gate.ok) return { selector, version, integrity, ...(migrating && { parents }) };
+        if (gate.ok) return { selector, version, integrity, ...(migrating && { parents }), ...(serverTar && { serverTar }) };
       }
     } catch (error) {
       log("Could not verify a replacement for " + selector + ": " + error.message);

@@ -11,7 +11,8 @@ import { featureIndex } from "../lib/features.mjs";
 import { makeRules } from "../lib/rules.mjs";
 import { applyRules, findAbsentViolations } from "../lib/strip-engine.mjs";
 
-const rules = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
+// These fixtures cover the eager CLI and boolean download API at the signed floor.
+const rules = makeRules({ target: "4486ca2462680419078d820f6ca87bab9561d630", updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
 const byId = new Map(rules.map((rule) => [rule.id, rule]));
 const index = featureIndex(rules);
 
@@ -25,8 +26,7 @@ function quiet(fn) {
   }
 }
 
-function apply(id, source) {
-  const rule = byId.get(id);
+function apply(id, source, rule = byId.get(id)) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3b-strip-rules-"));
   try {
     fs.mkdirSync(path.join(root, path.dirname(rule.file)), { recursive: true });
@@ -342,13 +342,66 @@ test("absent guards catch Google internal API, non-true agy autoupdate, and anal
 test("download progress carries the step through IPC and broadcasts the first five percent", () => {
   for (const [part, expected] of [["contracts", /blacksandStep: Schema/], ["desktop", /blacksandStep: progress.step/], ["web", /buildProgress \?\?/]]) {
     const id = part + "/download-progress";
-    const source = byId.get(id).edits.map((edit) => edit.find).join("\n");
-    assert.match(applies(id, source), expected);
-    drifts(id, source + source);
-    drifts(id, source.slice(5));
+    const edits = byId.get(id).edits;
+    const last = edits.at(-1);
+    for (const variant of last.alternatives ?? [last]) {
+      const source = [...edits.slice(0, -1), variant].map((edit) => edit.find).join("\n");
+      assert.match(applies(id, source), expected);
+      drifts(id, source + source);
+      drifts(id, source.slice(5));
+    }
   }
   const broadcast = new Function("currentPercent", "nextPercent", byId.get("desktop/download-progress").edits[1].replace);
   assert.ok(broadcast(0, 5));
   assert.ok(broadcast(5, 6));
   assert.ok(!broadcast(5, 5.5));
+});
+
+test("the current layout removes only the reviewed favicon call and exact comment citations", () => {
+  const current = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
+  const favicon = current.find(rule => rule.id === "shared/no-google-favicons");
+  const request = 'return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=${encodeURIComponent(`http://${url.hostname}`)}&size=${size}`;';
+  assert.deepEqual(apply(favicon.id, request, favicon), { out: "return null;", failures: [] });
+  assert.equal(apply(favicon.id, request + request, favicon).failures.length, 1);
+  assert.equal(apply(favicon.id, request.replace("t2.", "t3."), favicon).failures.length, 1);
+  const citations = current.filter(rule => rule.id.endsWith("-citation"));
+  assert.equal(citations.length, 3);
+  for (const rule of citations) {
+    const comment = rule.edits[0].find;
+    assert.deepEqual(apply(rule.id, comment, rule), { out: "\n", failures: [] });
+    assert.equal(apply(rule.id, comment + comment, rule).failures.length, 1);
+    assert.equal(apply(rule.id, comment.replace("// ", "fetch("), rule).failures.length, 1);
+  }
+});
+
+test("the handoff adapter requires the reviewed migration, exact pin and reviewed source", () => {
+  const deps = fix => makeRules({ updater: {}, build: { repairs: [fix] } }).filter(rule => rule.id.startsWith("deps/server-tar-"));
+  const fix = { selector: "tar@7.5.22", version: "8.1.9", parents: {}, serverTar: true };
+  for (const change of [{ serverTar: false }, { parents: null }, { version: "8.2.0" }]) {
+    assert.equal(deps({ ...fix, ...change }).length, 0);
+  }
+  const [pin, adapter] = deps(fix);
+  const line = '    "tar": "7.5.22",';
+  assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.1.9",', failures: [] });
+  assert.equal(apply(pin.id, line + line, pin).failures.length, 1);
+  assert.equal(apply(adapter.id, "unreviewed", adapter).failures.length, 1);
+});
+
+test("the lazy CLI retains trace suppression and drops the hidden worker, failing on partial drift", () => {
+  const current = makeRules({ updater: {}, build: null });
+  const trace = current.find(rule => rule.id === "server/no-trace-headers");
+  const worker = current.find(rule => rule.id === "speech/no-worker-cli");
+  for (const rule of [trace, worker]) {
+    const source = rule.edits.map(edit => edit.find).join("");
+    const { out, failures } = apply(rule.id, source, rule);
+    assert.deepEqual(failures, []);
+    if (rule === trace) {
+      assert.match(out, /Effect\.provideService\(HttpClient\.TracerPropagationEnabled, false\)/);
+      assert.match(out, /Effect\.provide\(layerCliRuntime\),\n    blacksandWithoutTraceHeaders,/);
+    } else assert.equal(out, "");
+    for (const { find } of rule.edits) {
+      assert.equal(apply(rule.id, source.replace(find, ""), rule).failures.length, 1);
+      assert.equal(apply(rule.id, source + find, rule).failures.length, 1);
+    }
+  }
 });

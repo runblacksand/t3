@@ -6,6 +6,7 @@
 // its feature out of the build instead. The zero-egress packaged tripwire
 // (lib/looks.mjs) and forbiddenInBuild scan are the backstops for anything new.
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,7 +154,20 @@ export function checkRunnerLaunch(text, file = "packages/ssh/src/tunnel.ts") {
   const chmod = once('chmod 700 "$RUNNER_NEXT"\n', "the chmod of the new runner");
   const publish = once('\nmv "$RUNNER_NEXT" "$RUNNER_FILE"\n', "the one rename that publishes it");
   const stop = once('  "$RUNNER_NEXT" __blacksand-stop-stale-server\n  "$RUNNER_NEXT" --version >/dev/null\n', "the stale-server stop and version check");
-  const lock = once(LOCKED_PUBLISH, "its launch lock, held through the publish");
+  let lockedPublish = LOCKED_PUBLISH;
+  if (script.includes("t3_acquire_lock")) {
+    // Upstream extracted the lock into a shared shell template. Check the reviewed
+    // implementation, its interpolation in the launch script and the publish order.
+    const helper = text.match(/^const REMOTE_LOCK_SCRIPT = `t3_claim_guard\(\) \{[^`]+`;\n/gm);
+    if (helper?.length !== 1 || createHash("sha256").update(helper[0]).digest("hex") !==
+      "a5cb5f3d3a4b1e5ab88013c59aabc9340773966de577fa303cff04e653bf54c5") fail("changed the shared lock implementation");
+    const setup = once('LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"\n${REMOTE_LOCK_SCRIPT}\n', "the shared launch lock");
+    if (setup >= write) fail("installs the shared lock too late");
+    const acquire = 't3_acquire_lock "$LAUNCH_LOCK" @@T3_LAUNCH_LOCK_WAIT_SECONDS@@ "T3 server" launch\n';
+    once(acquire, "the launch lock acquisition");
+    lockedPublish = acquire + LOCKED_PUBLISH.slice(LOCKED_PUBLISH.indexOf("RUNNER_CHANGED=0"));
+  }
+  const lock = once(lockedPublish, "its launch lock, held through the publish");
   const order = [write, chmod, stop, lock, publish];
   if (order.some((at, index) => index > 0 && at <= order[index - 1])) fail("no longer writes, checks, locks and publishes its runner in that order");
   const allowed = new Set(['if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then', 'mv "$RUNNER_NEXT" "$RUNNER_FILE"']);
@@ -162,7 +176,13 @@ export function checkRunnerLaunch(text, file = "packages/ssh/src/tunnel.ts") {
   return text;
 }
 
-export const makeRules = ({ updater, build }) => [
+// Only the signed December 15 floor uses the eager CLI and the original cloud module.
+const EAGER_CLI_FLOOR = "4486ca2462680419078d820f6ca87bab9561d630";
+
+export const makeRules = ({ updater, build, target }) =>
+  rulesForLayout(updater, build, target === EAGER_CLI_FLOOR);
+
+const rulesForLayout = (updater, build, eager) => [
   // --------------------------------------------------- telemetry & cloud --
   {
     id: "server/analytics-noop-layer",
@@ -226,7 +246,7 @@ export const makeRules = ({ updater, build }) => [
   {
     id: "server/cloud-public-config-off",
     why: "T3 Connect (relay.t3.codes, Clerk, cloudflared tunnel) gate",
-    file: "apps/server/src/cloud/publicConfig.ts",
+    file: eager ? "apps/server/src/cloud/publicConfig.ts" : "apps/server/src/cloud/hasCloudPublicConfig.ts",
     edits: [
       {
         find: "export const hasCloudPublicConfig = Boolean(",
@@ -353,11 +373,12 @@ export const makeRules = ({ updater, build }) => [
         replace: 'import * as Layer from "effect/Layer";\nimport * as HttpClient from "effect/http/HttpClient";\n',
       },
       {
-        find: "export const cli = makeCli();\n",
+        find: eager ? "export const cli = makeCli();\n" : "export const makeCli = (options?: {\n",
         replace:
-          "export const cli = makeCli();\n\n" +
+          (eager ? "export const cli = makeCli();\n\n" : "") +
           "/** blacksand: no HTTP request from this process carries b3, traceparent or tracestate. */\n" +
-          "export const blacksandWithoutTraceHeaders = Effect.provideService(HttpClient.TracerPropagationEnabled, false);\n",
+          "export const blacksandWithoutTraceHeaders = Effect.provideService(HttpClient.TracerPropagationEnabled, false);\n" +
+          (eager ? "" : "\nexport const makeCli = (options?: {\n"),
       },
       {
         find: "    Effect.provide(layerCliRuntime),\n",
@@ -389,13 +410,46 @@ export const makeRules = ({ updater, build }) => [
       },
     ],
   },
+  ...(eager ? [] : [{
+    id: "shared/inline-math-types",
+    why: "Describe the inline math node even when the server omits the web parser's type augmentation",
+    file: "packages/shared/src/markdownLinks.ts",
+    edits: [
+      { find: 'import type { PhrasingContent } from "mdast";', replace: 'import type { Literal, PhrasingContent } from "mdast";' },
+      {
+        find: "  children: ReadonlyArray<PhrasingContent | ElementContent>,",
+        replace: '  children: ReadonlyArray<PhrasingContent | ElementContent | (Literal & { type: "inlineMath" })>,',
+      },
+    ],
+  }]),
+  // Remove only these source citations. A URL outside the exact comment still fails the host scan.
+  ...(eager ? [] : [
+    {
+      id: "server/mcp-header-citation",
+      why: "The header encoding spec is a comment, not a runtime destination",
+      file: "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+      edits: [{ find: "\n// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#custom-headers-from-tool-parameters\n", replace: "\n" }],
+    },
+    {
+      id: "server/symbol-table-citation",
+      why: "The bundled symbol table needs no online lookup",
+      file: "apps/server/src/provider/documentTextWorker.ts",
+      edits: [{ find: "\n// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt\n", replace: "\n" }],
+    },
+    {
+      id: "web/symbol-table-citation",
+      why: "The bundled symbol table needs no online lookup",
+      file: "apps/web/src/components/files/extendedDocumentPreview.ts",
+      edits: [{ find: "\n// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt\n", replace: "\n" }],
+    },
+  ]),
   {
     id: "shared/no-google-favicons",
-    why: "Sends every hostname linked in chat to www.google.com/s2/favicons",
+    why: "Keep linked hostnames out of Google favicon requests",
     file: "packages/shared/src/favicon.ts",
     edits: [
       {
-        find: /return `https:\/\/www\.google\.com\/s2\/favicons\?domain=\$\{[^`]+`;/,
+        find: !eager ? "return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=${encodeURIComponent(`http://${url.hostname}`)}&size=${size}`;" : /return `https:\/\/www\.google\.com\/s2\/favicons\?domain=\$\{[^`]+`;/,
         replace: "return null;",
       },
     ],
@@ -1050,7 +1104,7 @@ export const makeRules = ({ updater, build }) => [
     id: "client/self-update-blacksand-host-queued",
     why: "A queued host update settles immediately without waiting for a restart",
     file: "packages/client-runtime/src/state/server.ts",
-    edits: [
+    edits: eager ? [
       {
         find: "        // A track switch's desktop host already on its track's newest build only saved the\n",
         replace:
@@ -1059,6 +1113,12 @@ export const makeRules = ({ updater, build }) => [
           "          return result;\n" +
           "        }\n\n" +
           "        // A track switch's desktop host already on its track's newest build only saved the\n",
+      },
+    ] : [
+      {
+        find: "    // A track switch's desktop host already on its track's newest build only saved the\n",
+        replace: '    if (result.method === "blacksand-host") {\n      yield* setState(IDLE_SERVER_UPDATE_STATE);\n      return result;\n    }\n\n' +
+          "    // A track switch's desktop host already on its track's newest build only saved the\n",
       },
     ],
   },
@@ -1260,6 +1320,32 @@ export const makeRules = ({ updater, build }) => [
   },
 
   // ----------------------------------------- dependency & device-tool guards --
+  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.1.9") ? [
+    {
+      id: "deps/server-tar-pin",
+      why: "Move the server's exact tar pin with the reviewed transitive migration",
+      file: "apps/server/package.json",
+      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.1.9",' }],
+    },
+    {
+      id: "deps/server-tar-handoff",
+      why: "Use tar 8's asynchronous byte input without enabling compression or changing entry checks",
+      file: "apps/server/src/peer/handoff/HandoffScratch.ts",
+      kind: "transform",
+      transform(source, { file }) {
+        if (createHash("sha256").update(source).digest("hex") !==
+            "befc99b6fc2b6bd4521444deea62da423b8afc3134b952eead117629690bda3e") {
+          throw new RuleDrift("Unreviewed tar handoff implementation", { file });
+        }
+        return source
+          .replace("  yield* Effect.callback<void, OrchestratorMcpFailure>((resume) => {\n    const extractor = Tar.extract({",
+            "  yield* Effect.tryPromise({\n    try: () => Tar.extract({\n      input: archive,")
+          .replace("      zstd: false,\n      brotli: false,", "      codecs: [],")
+          .replace(/    \}\);\n    extractor\.on\([^\n]+\n    extractor\.once\([^\n]+\n    extractor\.end\([^\n]+/,
+            "    }),\n    catch: () => invalid,");
+      },
+    },
+  ] : []),
   ...(build?.repairs ?? []).flatMap(fix => Object.values(fix.parents ?? {}).filter(p => p.patch).map(({ patch }) => ({
     id: "deps/" + patch, kind: "write", file: "patches/blacksand-" + patch,
     why: "Adapt a reviewed consumer to the replacement API", content: readFile("migrations/" + patch),
@@ -1357,7 +1443,7 @@ export const makeRules = ({ updater, build }) => [
       },
       ...[
         ["    const headers: Record<string, string> = {\n", "      "],
-        ["        headers: {\n", "          "],
+        eager ? ["        headers: {\n", "          "] : ["          headers: {\n", "            "],
       ].map(([start, indent]) => ({
         find: `${start}${indent}"Cache-Control": cacheControl,\n${indent}...(isHtml ? SPA_FRAME_HEADERS : {}),\n`,
         replace:
@@ -1537,7 +1623,7 @@ export const makeRules = ({ updater, build }) => [
         find:
           "    const state = yield* Ref.get(updateStateRef);\n" +
           '    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {\n' +
-          "      yield* downloadAvailableUpdate(false);\n" +
+          (eager ? "      yield* downloadAvailableUpdate(false);\n" : '      yield* downloadAvailableUpdate("background");\n') +
           "    }\n",
         replace: "",
       },
@@ -1734,9 +1820,17 @@ export const makeRules = ({ updater, build }) => [
     id: "speech/no-worker-cli",
     why: "`t3 __speech-worker` loads native speech code",
     file: "apps/server/src/binCli.ts",
-    edits: [
+    edits: eager ? [
       { find: 'import { speechWorkerCommand } from "./cli/speechWorker.ts";\n', replace: "" },
       { find: "      speechWorkerCommand,\n", replace: "" },
+    ] : [
+      { find: 'import type { speechWorkerCommand } from "./cli/speechWorker.ts";\n', replace: "" },
+      { find: "  | typeof speechWorkerCommand\n", replace: "" },
+      {
+        find: '    {\n      name: "__speech-worker",\n      unlisted: true,\n' +
+          '      load: () => import("./cli/speechWorker.ts").then((m) => m.speechWorkerCommand),\n    },\n',
+        replace: "",
+      },
     ],
   },
   {
@@ -2260,15 +2354,16 @@ export const makeRules = ({ updater, build }) => [
         find:
           "    let activeObservation: AntigravityActiveObservation | undefined;\n" +
           "    const resolveMaintenance = Effect.gen(function* () {\n" +
-          "      const state = yield* managedRuntimeState;\n" +
-          "      if (state === undefined) return manualAntigravityMaintenance;\n" +
+          (eager ? "      const state = yield* managedRuntimeState;\n" : "      const initial = yield* managedRuntimeState;\n") +
+          (eager ? "      if (state === undefined) return manualAntigravityMaintenance;\n" : "      if (initial === undefined) return manualAntigravityMaintenance;\n") +
           "      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.\n" +
           "      if (!settings.enabled) {\n" +
-          "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" +
+          (eager ? "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" : "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n") +
           "      }\n" +
           "      const resolved = yield* installation\n" +
           "        .resolve(settings.binaryPath, processEnvironment)\n" +
           "        .pipe(Effect.option);\n" +
+          (eager ? "" : "      // Resolving re-reads active.json and can refresh the managed installation state.\n      const state = (yield* managedRuntimeState) ?? initial;\n") +
           "      if (Option.isSome(resolved)) {\n" +
           "        if (resolved.value.source === \"path\") {\n",
         replace:
@@ -2294,16 +2389,19 @@ export const makeRules = ({ updater, build }) => [
           "      const rawState = yield* managedRuntimeState;\n" +
           "      if (rawState === undefined) return manualAntigravityMaintenance;\n" +
           "      const checksEnabled = yield* updateChecksEnabled;\n" +
-          "      const state = checksEnabled\n" +
+          (eager ? "      const state = checksEnabled\n" : "      const initial = checksEnabled\n") +
           "        ? rawState\n" +
           "        : (blacksandManagedState(rawState, yield* blacksandEligibleLocalVersion) ?? rawState);\n" +
           "      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.\n" +
           "      if (!settings.enabled) {\n" +
-          "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" +
+          (eager ? "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" : "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n") +
           "      }\n" +
           "      const resolved = yield* installation\n" +
           "        .resolve(settings.binaryPath, processEnvironment)\n" +
           "        .pipe(Effect.option);\n" +
+          (eager ? "" :
+            "      const refreshed = (yield* managedRuntimeState) ?? rawState;\n" +
+            "      const state = checksEnabled ? refreshed : (blacksandManagedState(refreshed, yield* blacksandEligibleLocalVersion) ?? refreshed);\n") +
           "      if (Option.isSome(resolved)) {\n" +
           "        if (resolved.value.source === \"path\") {\n",
       },
@@ -2937,10 +3035,16 @@ export const makeRules = ({ updater, build }) => [
         find: "  const previousStep = Math.floor(currentPercent / 10);\n  const nextStep = Math.floor(nextPercent / 10);\n  return nextStep !== previousStep || nextPercent === 100;",
         replace: "  return Math.floor(nextPercent) !== Math.floor(currentPercent) || nextPercent === 100;",
       },
-      {
-        find: "yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));",
-        replace: "yield* setState({ ...reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent), blacksandStep: progress.step ?? null });",
-      },
+      shapes(
+        {
+          find: "yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));",
+          replace: "yield* setState({ ...reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent), blacksandStep: progress.step ?? null });",
+        },
+        {
+          find: "const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);",
+          replace: "const nextState = { ...reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent), blacksandStep: progress.step ?? null };",
+        },
+      ),
     ],
   },
   {
@@ -2979,6 +3083,7 @@ export const forbiddenInBuild = [
   "hzxSgY2cH10sDU2r",
   "api.axiom.co",
   "www.google.com/s2/favicons",
+  "t2.gstatic.com/faviconV2",
   "api.x.ai/v1/stt",
   "openrouter.ai/api/v1/audio",
   "libtranscribe",

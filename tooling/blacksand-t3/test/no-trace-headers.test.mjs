@@ -14,7 +14,8 @@ import { makeRules } from "../lib/rules.mjs";
 import { applyRules } from "../lib/strip-engine.mjs";
 import { featureIndex } from "../lib/features.mjs";
 
-const rules = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/blacksand/bin/t3", path: "/usr/bin" }, build: null });
+// These fixtures cover the eager CLI and boolean download API at the signed floor.
+const rules = makeRules({ target: "4486ca2462680419078d820f6ca87bab9561d630", updater: { node: "/usr/bin/node", launcher: "/opt/blacksand/bin/t3", path: "/usr/bin" }, build: null });
 const byId = (id) => rules.find((rule) => rule.id === id);
 const SERVER = "server/no-trace-headers";
 const DESKTOP = "desktop/no-trace-headers";
