@@ -1,0 +1,22 @@
+#!/bin/sh
+# blacksand: this repository's launcher. `./blacksand t3 <command> [options]` runs
+# tooling/blacksand-t3/bin/t3 with Node, which strips the types (no build step),
+# so the docs' `blacksand t3 ...` commands work from a clone as they do through
+# the installed shim (~/.blacksand/t3/bin/t3). That is all it runs: there's no
+# other command here. It's whichever node is on PATH, so it refuses root: root
+# must never run an interpreter its user can replace.
+set -eu
+# The root check runs a fixed system binary, never one found on PATH.
+uid=$(/usr/bin/id -u) || { echo "blacksand: can't tell which user this is" >&2; exit 4; }
+if [ "$uid" = 0 ]; then
+  echo "blacksand: refusing to run as root" >&2
+  exit 4
+fi
+if [ "$#" -eq 0 ] || [ "$1" != t3 ]; then
+  echo "usage: ./blacksand t3 <command> [options]   (./blacksand t3 status, ./blacksand t3 update, ...)" >&2
+  echo "To check this clone's history, run: node scripts/verify-history.ts --root <genesis SHA>" >&2
+  exit 2
+fi
+shift
+here=$(dirname -- "$(realpath -- "$0")")
+exec node "$here/tooling/blacksand-t3/bin/t3" "$@"
