@@ -168,7 +168,7 @@ export class ForbiddenArtifactError extends Error {
 export function strip({ sha, build = null, skipped = new Map(), baseline = null, version = null, onStep = () => {} }) {
   const target = mirrorOut(["rev-parse", "--verify", "HEAD^{commit}"], { dir: WORK });
   const pnpm = pnpmPinProblemIn(WORK);
-  const plain = makeRules({ updater: updaterPaths(), build: null });
+  const plain = makeRules({ updater: updaterPaths(), build: null, target });
   const featureOf = featureIndex(plain);
   const rulesById = new Map(plain.map((rule) => [rule.id, rule]));
   const describe = (strict = []) =>
@@ -184,6 +184,7 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
     if (pass > 1) checkoutWork(sha);
     const drift = skipped.size ? describe() : null;
     const rules = makeRules({
+      target,
       updater: updaterPaths(),
       build: build && { ...build, sha, skipped: driftSummary(drift) },
     });

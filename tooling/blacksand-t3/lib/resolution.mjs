@@ -20,6 +20,16 @@ export function expectedPackages(text, overrides = readOverrides()) {
   return new Map(packages.map(pkg => [pkg, locked.get(pkg) ?? null]));
 }
 
+// Only the reviewed server handoff uses tar directly. Reject other importers,
+// aliases, scopes and version ranges, both before and after re-resolution.
+export function serverTarPin(lock, pkg) {
+  const ranges = lock.constraints.get(pkg);
+  return [...lock.importers].some(([key, deps]) =>
+    key.slice(key.indexOf("/") + 1) === "apps/server" && deps.get("dependencies tar") === pkg) &&
+    ranges?.length === 1 && ranges[0] === splitPackage(pkg).version &&
+    ![...lock.constraints.keys()].some(key => key.startsWith("tar@") && key !== pkg);
+}
+
 /**
  * Checks `resolvedText` against `baseText`: every package comes from the npm
  * registry or upstream's tree, no existing version changed integrity, no
@@ -42,13 +52,17 @@ export async function checkResolution(baseText, resolvedText, { overrides = read
     if (resolved.get(pkg) !== integrity) throw new Error("Missing or substituted dependency repair: " + pkg);
   }
   const migrations = [];
-  for (const { selector, version, parents } of overrides) {
+  for (const { selector, version, parents, serverTar } of overrides) {
     if (!parents) continue;
     const name = splitPackage(selector).name;
     const pkg = name + "@" + version;
     migrations.push({ source: selector, pkg });
     const seen = new Set();
-    if (lock.constraints.has(pkg) || lock.patched.has(pkg) || lock.patched.has(name)) throw new Error("Unexpected migration target: " + pkg);
+    const unexpected = serverTar
+      ? selector !== "tar@7.5.22" || pkg !== "tar@8.1.9" ||
+        !serverTarPin(parseLockfile(baseText), selector) || !serverTarPin(lock, pkg)
+      : lock.constraints.has(pkg);
+    if (unexpected || lock.patched.has(pkg) || lock.patched.has(name)) throw new Error("Unexpected migration target: " + pkg);
     for (const [key, edges] of lock.edges) {
       const parent = withoutPeers(key);
       for (const [field, child] of edges) {

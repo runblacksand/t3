@@ -91,3 +91,35 @@ test("a migration never authorizes arbitrary publishers, new consumers, changed 
   assert.equal((await dependencyAgeGate(lock(), lock(true), { meta, now })).ok, false);
   assert.equal((await planRepairs(lock(true), index, { meta, now })).repairs.length, 0);
 });
+
+test("only the exact server tar dependency can accompany the reviewed migration", async () => {
+  const server = (resolved = false) => {
+    const version = resolved ? "8.1.9" : "7.5.22";
+    return "---\nlockfileVersion: '9.0'\nimporters: {}\n---\n" + lock(resolved).replace("packages:\n",
+      "  apps/server:\n    dependencies:\n      tar: {specifier: " + version + ", version: " + version + "}\npackages:\n");
+  };
+  const base = server(), next = server(true);
+  const { repairs } = await planRepairs(base, index, { meta, now });
+  assert.equal(repairs.length, 1);
+  assert.equal(repairs[0].serverTar, true);
+  assert.equal(repairs[0].integrity, review.integrity);
+  const opts = { overrides: repairs, gate: (a, b, options) => dependencyAgeGate(a, b, { ...options, meta, now }) };
+  await checkResolution(base, next, opts);
+  const reject = (text, extra = {}) => assert.rejects(planRepairs(text, index, { meta, now, ...extra }),
+    { reasonClass: "dependency_risk" });
+  await reject(base, { only: new Set([review.source]) });
+  await reject(base, { now: Date.parse(review.expires) });
+  await reject(base.replace(review.sourceIntegrity, "sha512-AAAA"));
+  await assert.rejects(checkResolution(lock(), next, opts), /Unexpected migration target/);
+  await assert.rejects(checkResolution(base, lock(true), opts), /Unexpected migration target/);
+  for (const mutate of [
+    text => text.replace("apps/server:", "apps/web:"),
+    text => text.replace("apps/server:\n    dependencies:", "apps/server:\n    devDependencies:"),
+    text => text.replace("specifier: ", "specifier: ^"),
+    text => text.replace("  apps/server:", "  apps/other:\n    dependencies:\n      tar: " +
+      text.match(/specifier: ([\d.]+)/)[1] + "\n  apps/server:"),
+  ]) {
+    await reject(mutate(base));
+    await assert.rejects(checkResolution(base, mutate(next), opts), /Unexpected migration target/);
+  }
+});
