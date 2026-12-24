@@ -21,7 +21,8 @@
 //   blacksand t3 status                  installed version, schedule, build account, signing, policy, drift state
 //   blacksand t3 rollback                swap back to the previously installed build
 //   blacksand t3 schedule [--day hourly|daily|monday] [--hour 4] | unschedule
-//   blacksand t3 configure [--role ui|host|both] [--unisolated-build] [--external-schedule] [--dev-repo PATH]
+//   blacksand t3 configure [--role ui|host|both] [--unisolated-build] [--external-schedule] [--dev-repo PATH [--prepare-fixes]]
+//   blacksand t3 prepare-fix [--force]   draft a fix for the release held for a rule fix (docs/updates/prepared-fixes.md)
 //   blacksand t3 signing adopt|import|init|status [--vault V]
 //   blacksand t3 pin-check               verify every pinned/floor tag still names its commit upstream
 
@@ -79,7 +80,8 @@ import {
 import { emitOsc7501 } from "../lib/osc7501.mjs";
 import { channelEntry, compareRefs, emptyPin, isReleaseTag, pinReleaseOf, readPin, unreleasedPin, upgradeProblem, upgradedEntry, upstreamTagCommit, writePin } from "../lib/pin.mjs";
 import { PROVIDER_MIN_AGE_HOURS, PROVIDER_VERSIONS_FILE, refreshProviderVersions, writeProviderVersions } from "../lib/providers.mjs";
-import { builderHomeProblem, builderReachable, runAsBuilder } from "../lib/builder.mjs";
+import { builderHomeProblem, builderReachable, runAsBuilder, testAsBuilder, withCandidate } from "../lib/builder.mjs";
+import { prepareFix, unpack } from "../lib/prepare.mjs";
 import { channelPolicy, checkFloors, floorLine, needsFloorRaise, unpinnedProblem } from "../lib/channels.mjs";
 import { emptyDrift, renderDriftReport, upstreamSource } from "../lib/drift.mjs";
 import { emit, enableEvents, progress, relayProgress } from "../lib/events.mjs";
@@ -138,6 +140,8 @@ const FEED = path.join(SHARED_STATE, "advisories-2.json");
 const PROTECTION = path.join(STATE, "protection-status.json");
 // The installed build's inventory, for checks run from another clone or worktree of this user.
 const INSTALLED = path.join(SHARED_STATE, "installed.json");
+/** Draft rule fixes, one per held release (lib/prepare.mjs). */
+const PREPARED = path.join(SHARED_STATE, "prepared");
 const VERDICTS = path.join(STATE, "verdicts.json");
 const PROVIDER_VERSIONS_PATH = path.join(T3B_HOME, PROVIDER_VERSIONS_FILE);
 const PROVIDER_REFRESH_INTERVAL_MS = 30 * 60_000;
@@ -1314,6 +1318,70 @@ async function cmdUpdate(opts) {
   } finally {
     await release();
   }
+  if (installConfig?.prepareFixes && !opts.json && !opts.ref) await cmdPrepareFix({ quiet: true });
+}
+
+/**
+ * Drafts a fix for the release held for one, once per release (lib/prepare.mjs), and says so
+ * in a notification. The update lock is held only while the build account is used, so an
+ * update can still run while the agent works.
+ */
+async function cmdPrepareFix({ quiet = false, force = false } = {}) {
+  const hold = readNeedsState();
+  const capsule = hold?.needs === "fix" && hold.driftId ? readDriftCapsule(hold.driftId) : null;
+  const sha = capsule?.host.toSha;
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) {
+    if (!quiet) console.log("no release is held for a rule fix");
+    return;
+  }
+  const record = path.join(PREPARED, `${sha}.json`), patch = path.join(PREPARED, `${sha}.patch`);
+  if (fs.existsSync(record) && !force) {
+    if (!quiet) console.log(`already tried: ${readJson(record, {}).status}; --force tries again`);
+    return;
+  }
+  requireBuilder();
+  const name = versionOf(capsule.host.toRef, sha), work = path.join(STATE, "prepare");
+  const save = (status, why = null) => writeJsonAtomic(record, { sha, version: name, driftId: hold.driftId, status, why, at: new Date().toISOString() });
+  const locked = async (run) => {
+    const release = await acquireLock();
+    try { return await run(); } finally { await release(); }
+  };
+  fs.mkdirSync(PREPARED, { recursive: true, mode: 0o700 });
+  save("started");
+  log(`drafting a rule fix for ${name}`);
+  let result;
+  try {
+    result = await prepareFix({
+      capsule, work,
+      source: (dir) => locked(async () => {
+        let file = null;
+        await runAsBuilder(["source", "--ref", sha], { onEvent: (event) => { if (event.type === "source") file = event.file; } });
+        if (file !== path.join(OUT_CHECK, "source.tar")) throw new Error("the build account exported no source");
+        unpack(dir, fs.readFileSync(file));
+      }),
+      code: (dir) => {
+        const archive = spawnSync("git", ["-C", path.resolve(ROOT, "..", ".."), "archive", "--format=tar", "HEAD"], { maxBuffer: 256 << 20 });
+        if (archive.status !== 0) throw new Error("couldn't read this clone's code");
+        unpack(dir, archive.stdout);
+      },
+      check: (dir) => locked(() => withCandidate(dir, async () => {
+        const current = readJson(CURRENT, {});
+        const checked = await runCheck(sha, current);
+        if (!checked.ok) throw new Error(checked.message);
+        if (checked.skipped.length) throw new Error(`the draft leaves out: ${checked.skipped.join(", ")}`);
+        testAsBuilder(dir);
+        const { artifact } = await buildUpstream(sha, name, current, { checkOnly: true });
+        await verifyArtifact(artifact, verification());
+      })),
+    });
+  } catch (error) {
+    result = { status: "stuck", why: String(error.message).split("\n")[0] };
+  }
+  fs.rmSync(work, { recursive: true, force: true });
+  if (result.status === "ready") fs.writeFileSync(patch, result.patch, { mode: 0o600 });
+  save(result.status, result.why ?? null);
+  log(result.status === "ready" ? `a rule fix for ${name} is ready to review: ${patch}` : `no rule fix for ${name}: ${sanitizeGuest(result.why, 240).text}`);
+  platform.notify("T3 Code (blacksand) rule fix", result.status === "ready" ? `A fix for ${name} passed the checks and is ready for your review.` : `Couldn't prepare a fix for ${name}. It needs you.`);
 }
 
 /** The packaged server runs on a disposable copy. Clean up even a partial copy. */
@@ -2477,6 +2545,7 @@ function cmdConfigure(opts) {
     unisolatedBuild: opts["unisolated-build"],
     externalSchedule: opts["external-schedule"],
     devRepo: opts["dev-repo"],
+    prepareFixes: opts["prepare-fixes"] ? true : opts["no-prepare-fixes"] ? false : undefined,
   });
   writeCliShim();
   const set = Object.entries(config.env).filter(([, value]) => value !== null);
@@ -2514,6 +2583,8 @@ const { positionals, values } = parseArgs({
     day: { type: "string" },
     role: { type: "string" },
     "dev-repo": { type: "string" },
+    "prepare-fixes": { type: "boolean", default: false },
+    "no-prepare-fixes": { type: "boolean", default: false },
     "unisolated-build": { type: "boolean", default: false },
     "external-schedule": { type: "boolean", default: false },
     vault: { type: "string" },
@@ -2529,6 +2600,15 @@ const { positionals, values } = parseArgs({
 // What the build account runs, through lib/builder.mjs.
 const builderCommands = {
   fetch: () => fetchUpstreamHere(),
+  // Upstream's source as data, for a draft fix to be written against (lib/prepare.mjs).
+  source: (opts) => {
+    fs.mkdirSync(OUT_CHECK, { recursive: true });
+    const file = path.join(OUT_CHECK, "source.tar");
+    const res = mirrorGit(["archive", "--format=tar", `--output=${file}`, opts.ref, "--", "apps/desktop", "apps/server", "apps/web", "packages", "scripts", "package.json", "pnpm-workspace.yaml"], { fetch: true });
+    if (res.status !== 0) throw new Error(`couldn't export upstream's source at ${opts.ref}`);
+    fs.chmodSync(file, 0o644);
+    emit({ type: "source", file });
+  },
   lockfile: (opts) => {
     const res = mirrorGit(["show", `${opts.ref}:pnpm-lock.yaml`], { fetch: true });
     if (res.status !== 0) throw new Error(`couldn't read pnpm-lock.yaml at ${opts.ref}`);
@@ -2577,6 +2657,7 @@ const commands = IS_BUILDER
       update: cmdUpdate,
       check: cmdCheck,
       drift: cmdDrift,
+      "prepare-fix": cmdPrepareFix,
       review: cmdReview,
       poll: cmdPoll,
       apply: cmdApply,

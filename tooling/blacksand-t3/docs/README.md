@@ -45,6 +45,7 @@ Each page starts with the platforms and roles it applies to.
   update button, hosts
 - [Self-update and commit trust](updates/self-update.md)
 - [Upstream rules and drift](updates/upstream-rules.md)
+- [Prepared rule fixes](updates/prepared-fixes.md): a maintainer's Mac drafts a fix when a rule breaks
 - [Security fast lane, advisories and overrides](updates/fast-lane.md)
 - [Dependency age, red flags and the owner's approvals](updates/dependency-approvals.md)
 - [Provider CLI and agent updates](updates/provider-updates.md)
