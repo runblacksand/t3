@@ -86,6 +86,7 @@ HOUR="${BLACKSAND_T3_UPDATE_HOUR:-4}"
 DAY="${BLACKSAND_T3_UPDATE_DAY:-hourly}"
 VAULT="${BLACKSAND_T3_VAULT:-Personal}"
 OP_ITEM="Blacksand T3 code signing"
+ONEPASSWORD_APP="${BLACKSAND_T3_ONEPASSWORD_APP:-/Applications/1Password.app}"
 have() { command -v "$1" >/dev/null 2>&1; }
 # Every Blacksand process runs on Node 26, and on no other major (the release
 # manifest's range is >=26 <27). The floor is the oldest patched 26 release (Oct
@@ -466,7 +467,15 @@ homebrew_first() {
   hash -r
 }
 
+# A first install keeps its signing certificate in 1Password. Say so before
+# installing anything else, not halfway through.
+need_1password() {
+  [[ -e state/signing.keychain-db || -d "$ONEPASSWORD_APP" ]] ||
+    die "blacksand-t3 needs the 1Password app: it keeps this Mac's code-signing certificate there. Install it from https://1password.com/downloads/mac, sign in, turn on Settings → Developer → \"Integrate with 1Password CLI\", then rerun ./install.sh"
+}
+
 mac_setup() {
+  need_1password
   if ! xcode-select -p >/dev/null 2>&1; then
     xcode-select --install >/dev/null 2>&1 || true
     die "Install the Xcode Command Line Tools (a dialog should have opened), then rerun ./install.sh"
@@ -505,7 +514,6 @@ mac_setup() {
 
   if bin/t3 signing status | grep -q "not set up"; then
     have op || { say "Installing the 1Password CLI"; brew install --cask 1password-cli; }
-    [[ -d /Applications/1Password.app ]] || die "Install the 1Password app and sign in, then rerun ./install.sh"
     op vault list >/dev/null 2>&1 ||
       die "Turn on 1Password → Settings → Developer → \"Integrate with 1Password CLI\", then rerun ./install.sh"
     if op item get "$OP_ITEM" --vault "$VAULT" >/dev/null 2>&1; then

@@ -82,10 +82,11 @@ export function matches(pkg, index) {
 const findingKey = (pkg, id) => `${splitPackage(pkg).name} ${id}`;
 
 /**
- * The HIGH and CRITICAL findings `packages` (an installed build's inventory) already has, by
- * package name and advisory. Refusing an update for one of these keeps the same exposure and
- * every other fix out, so assess() reports them without blocking. Malware, unknown
- * severities and revoked packages are never carried.
+ * The HIGH and CRITICAL findings `packages` already has, by package name and advisory:
+ * an installed build's inventory, or on a first install the signed baseline's. Refusing an
+ * update for one of these keeps the same exposure and every other fix out, and refusing the
+ * baseline leaves nothing to install, so assess() reports them without blocking. Malware,
+ * unknown severities and revoked packages are never carried.
  */
 export function carriedFindings(packages, index) {
   const known = new Set();
@@ -105,7 +106,7 @@ export function assess(packages, index, rules = policy, now = Date.now(), known 
       if (!approved && canRepair(severity)) repairable.add(pkg);
       const carried = !approved && known.has(findingKey(pkg, id)) && !blocks(severity, true);
       const stop = blocks(severity, approved || carried);
-      (stop ? blocked : notices).push(`${pkg} ${id} (${severity}${carried ? ", already installed" : ""})`);
+      (stop ? blocked : notices).push(`${pkg} ${id} (${severity}${carried ? ", not new" : ""})`);
     }
   }
   return { blocked, notices, repairable };

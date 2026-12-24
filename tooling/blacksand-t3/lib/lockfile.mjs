@@ -69,12 +69,50 @@ const DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"];
 export const IMPORTER_FIELDS = [...DEP_FIELDS, "configDependencies", "packageManagerDependencies"];
 
 /**
+ * Upstream's projects no build here uses: its docs and marketing sites, mobile apps, evals and
+ * cloud infrastructure. The build doesn't install them (lib/build.mjs), so what only they need
+ * isn't checked either. A project upstream adds is used until it's listed here.
+ */
+const UNUSED_PROJECT = /^(?:apps\/(?:docs|marketing|mobile|mobile-nitro)|infra|evals)(?:\/|$)/;
+
+/** `lock` without the unused projects and what only they reach; `unused` names the ones dropped. */
+function withoutUnusedProjects(lock) {
+  const where = (key) => key.slice(key.indexOf("/") + 1);
+  const unused = [...lock.importers.keys()].map(where).filter((name) => UNUSED_PROJECT.test(name));
+  if (!unused.length) return { ...lock, unused };
+  const importers = new Map([...lock.importers].filter(([key]) => !UNUSED_PROJECT.test(where(key))));
+  const links = lock.links.filter(({ importer }) => !UNUSED_PROJECT.test(importer));
+  const needed = links.find(({ target }) => UNUSED_PROJECT.test(target));
+  if (needed) throw new Error(`pnpm-lock.yaml: ${needed.importer} links ${needed.name} (${needed.target}), a project the build leaves out; update lib/lockfile.mjs`);
+  const roots = [...importers.values()].flatMap((named) => [...named.values()].filter(Boolean));
+  const reached = new Set();
+  for (const stack = [...roots]; stack.length;) {
+    const key = stack.pop();
+    if (reached.has(key)) continue;
+    reached.add(key);
+    stack.push(...lock.deps.get(key));
+  }
+  const packages = new Set([...reached].map(withoutPeers));
+  const keep = (map, has) => new Map([...map].filter(([key]) => has.has(key)));
+  const constraints = new Map();
+  for (const [pkg, uses] of lock.uses) {
+    const ranges = uses.filter(({ importer }) => !UNUSED_PROJECT.test(importer)).map(({ range }) => range);
+    if (ranges.length) constraints.set(pkg, ranges);
+  }
+  return {
+    ...lock, unused, importers, links, roots, packages, constraints,
+    deps: keep(lock.deps, reached), edges: keep(lock.edges, reached), resolutions: keep(lock.resolutions, packages),
+  };
+}
+
+/**
  * A pnpm lockfile (v9) as { packages: Set<name@version>, roots: [snapshot keys],
  * deps: Map<snapshot key, [snapshot keys]>, resolutions: Map<name@version,
  * resolution>, importers: Map<"document/path", Map<"field name", snapshot key or
  * null for a link>>, edges: Map<snapshot key, Map<"field name", snapshot key>>,
  * links: [{ importer, name, target }] (each workspace link's folder, relative to
- * the checkout) }, every document merged. Throws on an unsupported lockfile
+ * the checkout) }, every document merged, without the projects no build here uses
+ * (`unused` names them). Throws on an unsupported lockfile
  * version, a reference to a package the lockfile lacks, or a link that leads out
  * of upstream's tree (only importers may link, to folders inside it).
  */
@@ -87,7 +125,7 @@ export function parseLockfile(text) {
   const deps = new Map();
   const edges = new Map();
   const importers = new Map();
-  const constraints = new Map(), patched = new Map();
+  const constraints = new Map(), uses = new Map(), patched = new Map();
   const links = [];
   for (const [index, doc] of docs.entries()) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("pnpm-lock.yaml: a document isn't a mapping");
@@ -132,6 +170,8 @@ export function parseLockfile(text) {
             if (range?.startsWith?.("catalog:")) range = doc.catalogs?.[range.slice(8) || "default"]?.[name]?.specifier;
             if (!constraints.has(pkg)) constraints.set(pkg, []);
             constraints.get(pkg).push(range);
+            if (!uses.has(pkg)) uses.set(pkg, []);
+            uses.get(pkg).push({ importer: where, range });
           }
           else links.push({ importer: where, name, target: linkTarget(where, ref, name) });
         }
@@ -144,7 +184,8 @@ export function parseLockfile(text) {
     if (!deps.has(key)) throw new Error(`pnpm-lock.yaml refers to ${key}, which it has no snapshot of`);
     if (!packages.has(withoutPeers(key))) throw new Error(`pnpm-lock.yaml refers to ${key}, which its packages don't list`);
   }
-  return { packages, roots, deps, resolutions, importers, edges, links, constraints, patched };
+  const { uses: _, ...lock } = withoutUnusedProjects({ packages, roots, deps, resolutions, importers, edges, links, constraints, uses, patched });
+  return lock;
 }
 
 /**

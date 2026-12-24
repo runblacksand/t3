@@ -17,7 +17,7 @@ import { featureIndex, skipDependents } from "./features.mjs";
 import { forbiddenInBuild, isSpeechPackage, makeRules } from "./rules.mjs";
 import loopback from "./files/loopback.cjs";
 import { verifySnapshot } from "./builder.mjs";
-import { isRegistryVersion, parseLockfile, splitPackage } from "./lockfile.mjs";
+import { inTree, isRegistryVersion, parseLockfile, splitPackage } from "./lockfile.mjs";
 import { DEADLINES } from "./git.mjs";
 import { applyRules, defuseHosts, findHostSites, findHosts, scanForbidden } from "./strip-engine.mjs";
 import { decodeIndex, requireSafe } from "./protection.mjs";
@@ -628,7 +628,22 @@ async function installDependencies(opts, sha, index, repairs, known) {
   checkLinksInTree(effective, opts.cwd, tree);
   const inventory = lockIdentities(effective);
   requireSafe(inventory, index, log, known);
-  run(verifiedPnpm(), ["install", "--frozen-lockfile", "--no-trust-lockfile", "--ignore-pnpmfile"], opts);
+  // Upstream's docs, mobile and other projects no build here uses stay uninstalled, and unchecked.
+  const { unused, importers } = parseLockfile(effective);
+  const locked = inLock(effective);
+  const unchecked = () => fs.existsSync(path.join(opts.cwd, "node_modules"))
+    ? [...installedPackages(opts.cwd)].filter((pkg) => !locked.has(pkg) && !locked.has(`${splitPackage(pkg).name}@*`)) : [];
+  // pnpm keeps what an earlier build installed here, so start clean when any of it isn't in this lockfile.
+  if (unchecked().length) {
+    const projects = [...unused, ...[...importers.keys()].map((key) => key.slice(key.indexOf("/") + 1))];
+    for (const where of new Set(projects)) {
+      if (!inTree(where)) throw new Error(`pnpm-lock.yaml: ${where} isn't a folder in upstream's tree`);
+      fs.rmSync(path.join(opts.cwd, where, "node_modules"), { recursive: true, force: true });
+    }
+  }
+  run(verifiedPnpm(), ["install", "--frozen-lockfile", "--no-trust-lockfile", "--ignore-pnpmfile", ...unused.map((where) => `--filter=!./${where}`)], opts);
+  const extra = unchecked();
+  if (extra.length) throw new Error(`pnpm installed ${extra.length} package(s) nothing checked: ${extra.sort().slice(0, 12).join(", ")}`);
   if (fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8") !== effective) throw new Error("Frozen install changed its checked lockfile");
   return inventory;
 }

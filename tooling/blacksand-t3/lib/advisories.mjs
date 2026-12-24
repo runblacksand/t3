@@ -88,7 +88,7 @@ export function indexRecords(entries, index = new Map(), missing = new Map()) {
       const name = item.package.name;
       if (typeof name !== "string" || !name) throw new Error("Missing npm advisory package");
       const level = item.ecosystem_specific?.severity ?? entry.database_specific?.severity;
-      const severity = severityOf(entry.id, level, entry.database_specific?.cwe_ids ?? []);
+      const severity = severityOf(entry.id, level, entry.database_specific?.cwe_ids ?? [], [...(entry.severity ?? []), ...(item.severity ?? [])]);
       const ranges = (item.ranges ?? []).filter(r => r.type !== "GIT").map(r => r.events);
       const all = ranges.some(events => events?.length === 1 && events[0]?.introduced === "0");
       if (!index.has(name)) index.set(name, []);

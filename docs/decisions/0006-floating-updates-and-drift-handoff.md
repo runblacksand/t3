@@ -81,6 +81,13 @@ handoff. The owner approved these changes:
   review. Meanwhile an installed build may move to the newest of the four before it that passes
   every gate.
 
+- **Checks decide which version, not whether (2026-12-24).** Fresh installs were blocked by
+  crash-only advisories, some in upstream's docs site and mobile app. High and critical advisories
+  now block only when they could compromise the machine: a rating that exposes and changes nothing
+  is a notice. Projects no build uses aren't installed or checked. A first install always has the
+  signed baseline to land on, unless it holds malware, is revoked or fails its own build. This
+  replaces the December 18 rule that every high advisory blocks.
+
 Unfamiliar hosts in comment-only lines, stories, testkits and benchmarks are rewritten to dead
 `.invalid` names before the scan, instead of by one rule for each URL.
 

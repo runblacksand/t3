@@ -572,4 +572,26 @@ test("one week away gives one review of the newest six-hour nightly, and the new
   assert.deepEqual(checks, [seventh.ref, sixth.ref, clean.ref]);
   assert.equal(stuck.held.length, 3);
   assert.ok(!stuck.held.some(({ sha }) => sha === third.sha));
+
+  // A first install lands on the signed baseline whatever holds the newest release, unless this Mac or the network is at fault.
+  const first = async (needs, reasonClass) => {
+    builds.length = 0;
+    ctx.readJson = () => ({});
+    ctx.runCheck = () => ({ ok: true });
+    ctx.readUpstreamLockfile = async () => "lock";
+    ctx.readPending = () => null;
+    ctx.revParse = (name) => days.find((d) => d.ref === name || d.sha === name).sha;
+    ctx.recordVerdict = noop;
+    ctx.buildStageVerifyAndActivate = (build) => {
+      builds.push([build.sha, Boolean(build.firstBaseline)]);
+      if (build.sha === seventh.sha) throw Object.assign(new Error("held"), { needs, reasonClass });
+      return {};
+    };
+    await ctx.update({ channel: "nightly", json: true });
+    return builds.map((build) => [...build]);
+  };
+  for (const [needs, reasonClass] of [["fix", "typecheck_drift"], ["maintainer", "dependency_risk"], ["maintainer", "forbidden_endpoint"]]) {
+    assert.deepEqual(await first(needs, reasonClass), [[seventh.sha, false], [current.sha, true]], reasonClass);
+  }
+  for (const needs of ["owner", "retry"]) assert.deepEqual(await first(needs, "x"), [[seventh.sha, false]], needs);
 });

@@ -62,6 +62,21 @@ test("affected ranges are unordered, include prereleases and last_affected, excl
   assert.deepEqual(assess([["@scope/lib@1.0.2", integrity]], indexRecords([git])).blocked, []);
 });
 
+test("a high advisory that can only crash the program is a notice, and any other or unreadable rating blocks", () => {
+  const v3 = (cia) => ({ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/" + cia });
+  const v4 = (vulnerable, later = "SC:N/SI:N/SA:N") => ({ type: "CVSS_V4", score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/" + vulnerable + "/" + later });
+  const blocked = (severity, more = {}) => assess(inventory, indexRecords([{ ...entry, severity, ...more }]), rules, now).blocked.length;
+  for (const crash of [[v3("C:N/I:N/A:H")], [v4("VC:N/VI:N/VA:H")], [v3("C:N/I:N/A:H"), v4("VC:N/VI:N/VA:H")]]) assert.equal(blocked(crash), 0);
+  for (const real of [
+    [], undefined, "CVSS:3.1/C:N/I:N", [null], [{ score: "" }], [{ score: "AV:N/AC:L/Au:N/C:N/I:N/A:C" }], [{ score: "CVSS:5.0/C:N/I:N/A:H" }],
+    [v3("C:L/I:N/A:H")], [v3("C:N/I:L/A:N")], [v3("I:N/A:H")], [v3("C:N/C:H/I:N/A:H")], [v4("VC:N/VI:N/VA:H", "SC:H/SI:N/SA:N")], [v4("VC:N/VI:L/VA:H")],
+    [v3("C:N/I:N/A:H"), v4("VC:H/VI:N/VA:H")],
+  ]) assert.equal(blocked(real), 1, JSON.stringify(real));
+  assert.equal(blocked([v3("C:N/I:N/A:H")], { id: "MAL-2026-9" }), 1, "malware is never a crash");
+  const [note] = assess(inventory, indexRecords([{ ...entry, severity: [v3("C:N/I:N/A:H")] }]), rules, now).notices;
+  assert.match(note, /CRASH-ONLY/);
+});
+
 test("malware and revocations win over any review, other findings stay visible", () => {
   const policy = { ...rules, reviews: [{ ...review, scope: id }] };
   const scan = (items, changes) => assess(inventory, indexRecords(items), { ...policy, ...changes }, now);
@@ -84,7 +99,7 @@ test("a finding the installed build already has doesn't block, and nothing else 
     assert.deepEqual([...known], ["@scope/lib " + id]);
     assert.equal(blocked(inventory, index, known), 0);
     assert.equal(blocked([["@scope/lib@1.0.2", integrity]], index, known), 0, "same package and advisory at another version");
-    assert.match(assess(inventory, index, rules, now, known).notices[0], /already installed/, "and it stays visible");
+    assert.match(assess(inventory, index, rules, now, known).notices[0], /not new/, "and it stays visible");
     assert.equal(blocked(inventory, index), 1, "a first install stays strict");
     assert.equal(blocked(inventory, findings(severity, undefined, "GHSA-new"), known), 1, "a new advisory");
     assert.equal(blocked([[other, integrity]], findings(severity, "other"), known), 1, "the same advisory in another package");
@@ -278,11 +293,13 @@ test("an unchanged installed SHA is reassessed, a staged copy is refused, and a 
   assert.equal(ctx.installedRisk(current).reasonClass, "installed_risk");
   // An update may keep a finding the installed build has, never bring one; a first install has none.
   assert.deepEqual(shared.inventory, inventory);
+  installed = current;
   ctx.checkStaged(current);
   installed = { sha, inventory: [["@scope/lib@1.0.0", integrity]] };
   assert.throws(() => ctx.checkStaged(current), { reasonClass: "dependency_risk" });
-  installed = {}; shared = {};
+  installed = {};
   assert.throws(() => ctx.checkStaged(current), { reasonClass: "dependency_risk" });
+  ctx.checkStaged({ ...current, known: ["@scope/lib " + id] });
   ctx.feed.index = new Map();
   await ctx.monitorInstalled(current);
   assert.equal(ctx.installedRisk(current), null);
