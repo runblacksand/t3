@@ -116,7 +116,12 @@ test("drift handoff worktrees start from freshly fetched origin/main and run tha
   const review = buildPrompt("dr_" + "a".repeat(26));
   assert.match(review, /all broken rules together at host.toSha/);
   assert.match(review, /explicit maintainer approval/);
-  assert.match(popover, /const canEvaluate =\s+evaluation.needs === "fix" &&/);
+  assert.match(review, /Before anything else, tell me in plain language what is holding this update/);
+  const investigate = buildPrompt("dr_" + "a".repeat(26), true);
+  assert.match(investigate, /to investigate blacksand-t3 drift dr_a+\. .*tell me in plain language.*investigate only\. Don't edit, build or approve anything until I say so\.$/);
+  assert.doesNotMatch(investigate, /Review all broken rules|follow-up checks and fixes/i);
+  assert.match(popover, /const investigate = evaluation\.needs === "maintainer";\s+const canEvaluate =\s+\(evaluation\.needs === "fix" \|\| \(investigate && evaluation\.reasonClass !== "policy_held"\)\) &&\s+evaluation\.driftId !== null/);
+  assert.match(popover, /buildBlacksandDriftPrompt\(evaluation\.driftId, investigate\)/, "a security hold never gets the fix prompt");
   const skill = fs.readFileSync(new URL("../../../.agents/skills/t3-rule-drift/SKILL.md", import.meta.url), "utf8");
   assert.doesNotMatch(skill, /^\s+blacksand t3 /m, "skill commands use the worktree's bin/t3");
   assert.match(skill, /git merge-base --is-ancestor <host\.policyHead> HEAD/, "a stale base is still caught when the fetch falls back offline");

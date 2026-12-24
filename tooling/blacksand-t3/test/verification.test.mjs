@@ -1,3 +1,4 @@
+import { explainGate, explainHosts } from "../lib/explain.mjs";
 import { test } from "node:test";
 import { soakedTags } from "../lib/upstream.mjs";
 import { expectedBuild, isExpectedBuild, pollOffer, staleRulesProblem, unexpectedBuildMessage } from "../lib/expect.mjs";
@@ -69,7 +70,7 @@ function fixture(overrides = {}) {
   const events = [], calls = [], writes = [], capsules = [];
   const noop = () => {};
   const ctx = vm.createContext({
-    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(),
+    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), explainHosts, explainGate,
     planRepairs: () => ({ repairs: [], expected: new Map() }), onlineFeed: () => ({}),
     performance, verification, typecheckGates, buildGates, networkFailure, buildDriftCapsule, sanitizeGuest, checkFloors, needsFloorRaise, USE_BUILDER: false,
     floorLine, channelEntry, pinReleaseOf, upgradedEntry, upgradeProblem, isReleaseTag,

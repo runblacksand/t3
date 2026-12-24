@@ -58,6 +58,7 @@ import {
 import { HttpError } from "../lib/http.mjs";
 import { loadFeed, refreshFeed } from "../lib/advisories.mjs";
 import { assess, carriedFindings, checkRelease, fresh, hold, policy, requireSafe, reviewExpired } from "../lib/protection.mjs";
+import { explainGate, explainHosts } from "../lib/explain.mjs";
 import { planRepairs, improvesInstalled } from "../lib/repairs.mjs";
 import { lockIdentities, validateInventory, MIN_AGE_DAYS, ageText, clockProblem, dependencyAgeGate, heldDependencies } from "../lib/gates.mjs";
 import {
@@ -549,6 +550,7 @@ function recordCapsuleAndNeeds({
   summary = "",
   existingDriftId = null,
   markNotified = true,
+  detail = null,
 }) {
   const prevNeeds = readNeedsState();
   let driftId = existingDriftId ?? null;
@@ -597,6 +599,7 @@ function recordCapsuleAndNeeds({
     brokenRuleIds,
     fallbackVersion,
     notBefore,
+    detail,
     notifiedDriftId: markNotified ? (driftId ?? prevNeeds?.notifiedDriftId ?? null) : (prevNeeds?.notifiedDriftId ?? null),
     notifiedReasonClass: markNotified ? (driftId ? null : reasonClass) : (prevNeeds?.notifiedReasonClass ?? null),
     updatedAt: new Date().toISOString(),
@@ -715,6 +718,7 @@ async function verdictFor(ref, sha, current, { digest, mayCheck, force, channel,
     reasonClass: result.reasonClass ?? (result.ok ? null : "strict_rule_drift"),
     ruleIds: result.ruleIds ?? [],
     driftId,
+    detail: result.needs === "maintainer" ? explainHosts(result.unfamiliarHosts) : null,
     skipped: result.skipped ?? [],
   };
   recordVerdict(sha, digest, verdict);
@@ -750,7 +754,8 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
   if (verifiedHead) progress("reading dependency lockfile");
   const newLock = await readUpstreamLockfile(sha, { verifiedHead });
   const { index } = await onlineFeed();
-  await planRepairs(newLock, index, { known: alreadyInstalled(readJson(CURRENT, {}), index) });
+  const current = readJson(CURRENT, {});
+  await planRepairs(newLock, index, { known: alreadyInstalled(current, index), compared: Boolean(current.inventory) });
   const gate = await dependencyAgeGate(baseline.packages ?? baseline.text, newLock, {
     cacheFile: noCache ? null : path.join(STATE, "dependency-metadata.json"),
     onProgress: verifiedHead ? (counts) => progress("verifying dependencies", counts) : undefined,
@@ -762,6 +767,7 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
       ok: false,
       needs: "maintainer",
       reasonClass: "integrity_mismatch",
+      detail: explainGate(gate),
       message: `dependency integrity mismatch in ${ref}: ${details.join("; ")}`,
       notBefore: null,
       lockText: newLock,
@@ -773,6 +779,7 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
       ok: false,
       needs: "maintainer",
       reasonClass: "unknown_publish_time",
+      detail: explainGate(gate),
       message: `dependency with unknown publish time in ${ref}: ${details.join("; ")}`,
       notBefore: null,
       lockText: newLock,
@@ -780,7 +787,7 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
     };
   }
   if (gate.advisories?.length) {
-    return { ok: false, needs: "maintainer", reasonClass: "publisher_change",
+    return { ok: false, needs: "maintainer", reasonClass: "publisher_change", detail: explainGate(gate),
       message: "Publisher review required for " + ref + ": " + details.join("; "), clockChecked: true };
   }
   const releaseTimes = gate.young
@@ -936,8 +943,8 @@ async function chooseTarget(opts, current, {
       checkRelease(sha);
       const verdict = await verdictFor(ref, sha, current, { digest, mayCheck, force: opts.force, channel, verifiedHead });
       if (verdict && !verdict.ok) {
-        const { needs, reasonClass, ruleIds, driftId } = verdict;
-        held.push({ ref, sha, needs, reasonClass, ruleIds, driftId, message: verdict.message ?? "the strict rules don't apply" });
+        const { needs, reasonClass, ruleIds, driftId, detail } = verdict;
+        held.push({ ref, sha, needs, reasonClass, ruleIds, driftId, detail, message: verdict.message ?? "the strict rules don't apply" });
         log(`passing over ${ref}: ${held.at(-1).message.split("\n")[0]}`);
         continue;
       }
@@ -956,6 +963,7 @@ async function chooseTarget(opts, current, {
             ruleIds: [],
             driftId: null,
             notBefore: depCheck.notBefore ?? null,
+            detail: depCheck.detail ?? null,
             message: depCheck.message,
           });
           log(`passing over ${ref}: ${depCheck.message.split("\n")[0]}`);
@@ -975,6 +983,7 @@ async function chooseTarget(opts, current, {
         ruleIds: error.ruleIds ?? [],
         driftId: null,
         notBefore: null,
+        detail: error.detail ?? null,
         message,
       });
       log(`passing over ${ref} (${needs}/${reasonClass}): ${message.split("\n")[0]}`);
@@ -1509,6 +1518,7 @@ async function update(opts) {
       notBefore: newestHeld.notBefore ?? null,
       existingDriftId: newestHeld.driftId ?? null,
       summary: newestHeld.message ?? "",
+      detail: newestHeld.detail ?? null,
     });
     newestHeldDriftId = driftId;
     if (sha === current.sha) {
@@ -1620,6 +1630,7 @@ async function update(opts) {
         gates: error.gates,
         diagnostics: error.diagnostics ?? [],
         summary: error.message,
+        detail: error.detail ?? (needs === "maintainer" ? explainHosts(error.hosts) : null),
       });
       driftId = recorded.driftId;
       // A later gate can fail after the online poll approved the source.
@@ -1881,6 +1892,7 @@ async function cmdPoll(opts) {
         existingDriftId: first.driftId ?? null,
         markNotified: false,
         summary: first.message ?? "",
+        detail: first.detail ?? null,
       });
     } else if (configured && release && chosen && !chosen.held.length) {
       const prevNeeds = readNeedsState();

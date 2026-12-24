@@ -2498,6 +2498,7 @@ export const makeRules = ({ updater, build }) => [
           "  readonly toVersion: string | null;\n" +
           "  readonly brokenRuleIds: ReadonlyArray<string>;\n" +
           "  readonly fallbackVersion: string | null;\n" +
+          "  readonly detail: string | null;\n" +
           "  readonly repoRoot: string | null;\n" +
           "  readonly verifiedBranch: string;\n" +
           "  readonly updatedAt: string;\n" +
@@ -2513,6 +2514,7 @@ export const makeRules = ({ updater, build }) => [
           "  toVersion: Schema.NullOr(Schema.String),\n" +
           "  brokenRuleIds: Schema.Array(Schema.String),\n" +
           "  fallbackVersion: Schema.NullOr(Schema.String),\n" +
+          "  detail: Schema.NullOr(Schema.String),\n" +
           "  repoRoot: Schema.NullOr(Schema.String),\n" +
           "  verifiedBranch: Schema.String,\n" +
           "  updatedAt: Schema.String,\n" +

@@ -1,7 +1,8 @@
 // The owner chooses exact registry bytes. The isolated builder still checks
 // pnpm's actual resolution before installation, including any new dependencies.
 import { dependencyAgeGate, lockIdentities, npmMeta, pool, registryIntegrity } from "./gates.mjs";
-import { parseLockfile, reachablePackages, splitPackage, withoutPeers } from "./lockfile.mjs";
+import { explainDependencies } from "./explain.mjs";
+import { parseLockfile, reachablePackages, splitPackage, usedByApp, withoutPeers } from "./lockfile.mjs";
 import { assess, matches, policy, requireSafe } from "./protection.mjs";
 import { expectedPackages, serverTarPin } from "./resolution.mjs";
 import { compareVersions, lineOf, parseVersion, satisfies } from "./semver.mjs";
@@ -72,7 +73,7 @@ export function improvesInstalled(flagged, { expected, repairs }, locked) {
   });
 }
 
-export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null, known = new Set() } = {}) {
+export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null, known = new Set(), compared = false } = {}) {
   const lock = parseLockfile(text);
   const locked = lockIdentities(lock);
   const expected = expectedPackages(lock);
@@ -183,6 +184,7 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
     const why = paths.map(pkg => chains.get(pkg) ?? pkg).slice(0, 10).join("; ");
     if (why) error.message = "No verified compatible fix for " + why + ". " + error.message;
     error.gates = { dependencies: "failed" };
+    error.detail = explainDependencies(error.stops, { inApp: (pkg) => usedByApp(lock, pkg), compared });
     throw error;
   }
   // Only replaced nodes, peers pnpm can merge, and descendants exclusively below

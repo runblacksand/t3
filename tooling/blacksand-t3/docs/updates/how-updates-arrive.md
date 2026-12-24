@@ -26,8 +26,10 @@ First installs retain their recovery path to the signed floor.
 
 The sidebar shows an amber warning until you choose **Acknowledge**. The small
 amber dot still opens the details. A different finding or release restores the
-warning. **Review in worktree** opens one prompt for all broken rules on that
-commit. Security holds require maintainer review. Acknowledging a warning
+warning. The popover says in a sentence what holds the release. **Review in
+worktree** opens one prompt for all broken rules on that commit. On a security
+hold the button is **Investigate**: the agent explains what it means for you and
+what it recommends, and changes nothing until you approve. Acknowledging a warning
 never approves an update. **Check again** refreshes the target.
 
 ## Release and dependency checks

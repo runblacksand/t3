@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { writeJsonAtomic } from "./atomic-file.mjs";
+import { DETAIL } from "./explain.mjs";
 import { verification } from "./verification.mjs";
 import { SHARED_STATE } from "./util.mjs";
 
@@ -599,6 +600,7 @@ export function uiEvaluationProjection(needsState, { currentDigest = null, curre
       ? needsState.brokenRuleIds.filter((id) => typeof id === "string" && RULE_ID.test(id)).slice(0, 20)
       : [],
     fallbackVersion: CANONICAL_VER.test(String(needsState.fallbackVersion ?? "")) ? needsState.fallbackVersion : null,
+    detail: typeof needsState.detail === "string" && DETAIL.test(needsState.detail) ? needsState.detail : null,
     repoRoot: typeof repoRoot === "string" && path.isAbsolute(repoRoot) ? repoRoot : null,
     verifiedBranch: "main",
     updatedAt: typeof needsState.updatedAt === "string" ? needsState.updatedAt : new Date().toISOString(),

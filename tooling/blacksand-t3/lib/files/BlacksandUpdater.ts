@@ -65,6 +65,7 @@ export interface BlacksandEvaluation {
   readonly toVersion: string | null;
   readonly brokenRuleIds: ReadonlyArray<string>;
   readonly fallbackVersion: string | null;
+  readonly detail: string | null;
   readonly repoRoot: string | null;
   readonly verifiedBranch: string;
   readonly updatedAt: string;
@@ -83,6 +84,8 @@ const REASON_CLASS = /^[a-z0-9_]{1,48}$/;
 const RULE_ID = /^[a-z0-9][a-z0-9/_-]{0,127}$/;
 const CANONICAL_REF = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:nightly|preview)\.\d{8}\.(?:0|[1-9]\d*))?$/;
 const CANONICAL_VER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:nightly|preview)\.\d{8}\.(?:0|[1-9]\d*))?$/;
+/** Our own sentence about the hold (lib/explain.mjs): printable ASCII, never upstream's text. */
+const DETAIL = /^[\x20-\x7e]{1,400}$/;
 const EVAL_CHANNELS = new Set(["nightly", "preview", "stable"]);
 const EVAL_NEEDS = new Set(["fix", "owner", "maintainer"]);
 
@@ -100,6 +103,7 @@ export function parseBlacksandEvaluation(raw: unknown): BlacksandEvaluation | nu
   const toRef = typeof obj.toRef === "string" && CANONICAL_REF.test(obj.toRef) ? obj.toRef : null;
   const toVersion = typeof obj.toVersion === "string" && CANONICAL_VER.test(obj.toVersion) ? obj.toVersion : null;
   const fallbackVersion = typeof obj.fallbackVersion === "string" && CANONICAL_VER.test(obj.fallbackVersion) ? obj.fallbackVersion : null;
+  const detail = typeof obj.detail === "string" && DETAIL.test(obj.detail) ? obj.detail : null;
   const brokenRuleIds = Array.isArray(obj.brokenRuleIds)
     ? obj.brokenRuleIds.filter((id): id is string => typeof id === "string" && RULE_ID.test(id)).slice(0, 20)
     : [];
@@ -120,6 +124,7 @@ export function parseBlacksandEvaluation(raw: unknown): BlacksandEvaluation | nu
     toVersion,
     brokenRuleIds,
     fallbackVersion,
+    detail,
     repoRoot,
     verifiedBranch,
     updatedAt,

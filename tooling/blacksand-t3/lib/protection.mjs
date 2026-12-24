@@ -97,25 +97,29 @@ export function carriedFindings(packages, index) {
 }
 
 export function assess(packages, index, rules = policy, now = Date.now(), known = new Set()) {
-  const blocked = [], notices = [], repairable = new Set();
+  const blocked = [], notices = [], stops = [], repairable = new Set();
   const revoked = new Set(rules.revokedPackages);
   for (const [pkg, integrity] of packages) {
-    if (revoked.has(pkg)) blocked.push(pkg + " revoked");
+    if (revoked.has(pkg)) {
+      blocked.push(pkg + " revoked");
+      stops.push({ pkg, severity: "REVOKED" });
+    }
     for (const [id, severity] of matches(pkg, index)) {
       const approved = reviewed(pkg, integrity, id, rules, now);
       if (!approved && canRepair(severity)) repairable.add(pkg);
       const carried = !approved && known.has(findingKey(pkg, id)) && !blocks(severity, true);
       const stop = blocks(severity, approved || carried);
+      if (stop) stops.push({ pkg, severity });
       (stop ? blocked : notices).push(`${pkg} ${id} (${severity}${carried ? ", not new" : ""})`);
     }
   }
-  return { blocked, notices, repairable };
+  return { blocked, notices, stops, repairable };
 }
 
 export function requireSafe(packages, index, log = () => {}, known = new Set()) {
-  const { blocked, notices } = assess(packages, index, policy, Date.now(), known);
+  const { blocked, notices, stops } = assess(packages, index, policy, Date.now(), known);
   if (notices.length) log(`Dependency advisories (${notices.length}): ${notices.slice(0, 12).join(", ")}`);
-  if (blocked.length) throw hold("dependency_risk", `Dependency review required: ${blocked.slice(0, 12).join(", ")}`);
+  if (blocked.length) throw Object.assign(hold("dependency_risk", `Dependency review required: ${blocked.slice(0, 12).join(", ")}`), { stops });
 }
 
 export function decodeIndex(bytes) {
