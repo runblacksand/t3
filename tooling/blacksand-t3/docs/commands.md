@@ -19,7 +19,7 @@ This page is a reference, not a block to paste.
 | `blacksand t3 update --ref TAG_OR_SHA` | build any tag or commit you name, without checking it against the pin |
 | `blacksand t3 update --expect-sha SHA` | build only if the approved release is still SHA. The app's download runs this |
 | `blacksand t3 poll` | refresh signed policy, reassess installed npm dependencies and check for a newer release |
-| `blacksand t3 poll --offline` | Check local state only. The app uses this at startup. A held nightly stays visible and blocks older restart offers. Choose **Acknowledge** to reduce its warning to an amber dot on this device. Click the dot to review details or restore the warning. A different finding gets a fresh warning. |
+| `blacksand t3 poll --offline` | Check local state only. The app uses this at startup. A held nightly stays visible, and only the release the last online check chose is offered. Choose **Acknowledge** to reduce its warning to an amber dot on this device. Click the dot to review details or restore the warning. A different finding gets a fresh warning. |
 | `blacksand t3 check` | dry-run the rules against the pinned release, or any release with `--ref`, without building |
 | `blacksand t3 check --typecheck` | Run the strip rules, dependency install, typechecks and both source host scans for intermediate edits. Packaging and runtime verification still require a full build. |
 | `blacksand t3 check --build` | Build, scan and exercise the app without installing. Isolated checks can reuse [compiler outputs](building/pipeline.md#incremental-compilation). |

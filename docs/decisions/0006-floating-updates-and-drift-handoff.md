@@ -65,7 +65,7 @@ For `fix`-class drift, the updater writes a content-addressed drift capsule (`bl
 From December 19 to 23 every nightly was held, first for hosts in code comments, Storybook
 files and code a broken rule should have removed, then for advisories the installed build
 already had. Neither kind of hold made the machine safer, and the first hid the rule-fix
-handoff. The owner approved two changes:
+handoff. The owner approved these changes:
 
 - **Hosts a broken rule explains.** When strict rules break, unfamiliar hosts that appear only
   in the broken rules' own files leave the hold in `fix`, with the hosts listed. Any other
@@ -75,6 +75,11 @@ handoff. The owner approved two changes:
 - **Advisories already installed.** A high or critical advisory blocks an update only when the
   installed build doesn't have it in the same package. Malware, unknown severity and revocations
   always block, and a first install has no baseline, so it stays strict.
+
+- **The newest release that passes (2026-12-24).** Upstream ships about four nightlies a day, so
+  holding everything for the newest one kept good releases back. The newest still gets the one
+  review. Meanwhile an installed build may move to the newest of the four before it that passes
+  every gate.
 
 Unfamiliar hosts in comment-only lines, stories, testkits and benchmarks are rewritten to dead
 `.invalid` names before the scan, instead of by one rule for each URL.

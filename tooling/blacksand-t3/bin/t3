@@ -837,13 +837,12 @@ async function chooseTarget(opts, current, {
   // instead of promoting an un-age-checked release past a dependency hold (Astra H3).
   if (!mayCheck && entry?.mode === "floating") {
     const cached = readSelection();
-    // A newer tag can finish its soak between two online checks. Never
-    // advertise an intermediate restart or promote an unchecked tag.
+    // A newer tag can finish its soak between two online checks. Offer only
+    // what the last one chose, and only while its newest tag is still newest.
     const evaluated = cached?.held?.[0] ?? cached;
     if (
       cached &&
       evaluated.ref === newest.ref && evaluated.sha === newest.sha &&
-      (!current.sha || !cached.held?.length || cached.sha === current.sha) &&
       cached.channel === channel &&
       cached.rulesDigest === digest &&
       cached.policyDigest === pDigest &&
@@ -865,12 +864,11 @@ async function chooseTarget(opts, current, {
     }
   }
 
-  // An installed floating channel catches up in one jump. Check the whole
-  // newest soaked tree, even when a peer requested an intermediate release.
-  // Keep the existing recovery scan for bootstrap and unpinned tracks.
+  // The newest soaked release that passes, looking back a few when the newest
+  // is held: its review stays open (held[0]), and doesn't keep every fix since
+  // the installed build waiting. Nothing at or before the installed one counts.
   const start = Math.max(0, tags.indexOf(newest.ref));
-  const limit = current.sha && entry?.mode === "floating" ? 1 : MAX_FALLBACK;
-  const candidates = tags.slice(start, start + limit);
+  const candidates = tags.slice(start, start + MAX_FALLBACK);
   const baseline = mayCheck ? await baselineLockfileFor(current, entry?.floor, { verifiedHead }) : null;
   let clockChecked = false;
   const held = [];
@@ -1618,7 +1616,7 @@ async function update(opts) {
         saveSelection({
           channel, rulesDigest: digest, policyDigest: pDigest, currentSha: current.sha,
           ref: current.ref, sha: current.sha,
-          held: [{ ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline }],
+          held: [...held, { ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline }],
         });
       }
       // Local packaging failures belong in last-failure.json, not the release verdict cache.

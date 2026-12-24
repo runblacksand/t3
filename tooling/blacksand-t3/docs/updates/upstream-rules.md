@@ -65,9 +65,9 @@ digest named). Once the new pin is committed, a small cleanup removes everything
 only the old pin.
 
 On an installed floating channel the updater checks every strict rule against
-the newest eligible release. A failure keeps the installed build in place and
-opens one review covering all outstanding rules for that release. Only first
-installs and unpinned tracks search up to five releases for a working build.
+the newest eligible release. A failure opens one review covering all outstanding
+rules for that release. The updater then tries the four releases before it, newest
+first, and installs one that passes if it's newer than the installed build.
 
 ## What the rules change
 
