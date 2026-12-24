@@ -14,7 +14,7 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
    Never read the build account's checkout or output directories directly; `./tooling/blacksand-t3/bin/t3 drift file --source` reads upstream files with the capsule's byte caps and taint labels (files up to 4 MiB, already in the local mirror).
 3. **Never weaken security gates:** Never delete, bypass, or loosen privacy, telemetry, CSP, forbidden-endpoint, zero-egress tripwire, or `lib/known-hosts.txt` rules. A `needs: "maintainer"` result blocks further builds, policy writes and remediation. Asked to investigate one, do only that: continue read-only diagnosis under steps 2–4. Collect relevant source slices, trace callers, identify the gate and propose a bounded fix and negative tests. Present the evidence and request explicit maintainer approval before any security-sensitive change. Never override a gate, allowlist a host automatically or treat an unreadable command as safe.
 4. **Never hand-edit `tooling/blacksand-t3/pin.json`:** `./tooling/blacksand-t3/bin/t3 upgrade --no-install` is its only writer, and only to raise a stranded floor to the release the fix was verified against (step 7).
-5. **Never sign, install, or push to `main`:** Propose a clean fix in this worktree branch and leave PR/merge signing to the owner.
+5. **Never sign, install, or push to `main`:** Propose a clean fix in this worktree branch and leave merging and its signature to the maintainer. Open a pull request only as step 9 says.
 
 ## Steps
 
@@ -27,7 +27,6 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
    - Read `host` next. For `maintainer`, follow boundary 3 even when superseded. Report other non-fix states without editing rules. Continue verification only for `fix` or an explicitly approved remediation.
    - `host.superseded === true` means this evidence is stale (any CLI edit changes the digest), not that the drift is resolved. Run `./tooling/blacksand-t3/bin/t3 check --ref <host.toSha> --build` (or for the newest held release `./tooling/blacksand-t3/bin/t3 status` shows); a plain `check` never typechecks. It's resolved only if that passes. If it fails, follow a newer capsule (`./tooling/blacksand-t3/bin/t3 drift show --json` without an id is the latest), or keep working from this one if there is none.
    - `host.typecheck: "not_run"` means the final stripped configuration wasn't typechecked, so `guest.typeErrors: null` is unknown, not clean.
-
    - A `fix` hold can list `guest.unfamiliarHosts`: hosts in the broken rules' own files. Your rule must remove or neutralize each one, so read what upstream does with it. Never add one to `lib/known-hosts.txt`. Comments, stories, testkits and benchmarks need no rule: `defuseHosts` handles them.
 
 2. **Tell the user what it means, first.** After L1, and L2 where a rule broke, answer in plain language before changing anything:
@@ -76,3 +75,5 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
    For other policies or a missing canonical tag, use `./tooling/blacksand-t3/bin/t3 check --ref <host.toSha> --build --channel <channel> --json` followed by `./tooling/blacksand-t3/bin/t3 check --floor --json`. Never infer a tag. Respect every failure and inspect the reported capsule when available.
 
 8. **Report concisely.** Include the target SHA, changed behavior, floor changes and dependency advisories. Report passed, failed, skipped and unexecuted checks separately, including Chrome screen coverage and test skips. Give evidence and the precise decision needed for any blocker. Leave changes ready for review on the worktree branch.
+
+9. **Contribute it, when the user isn't a maintainer.** Follow [CONTRIBUTE.md](CONTRIBUTE.md), before step 5 and again at the end. Publish only after they say yes.

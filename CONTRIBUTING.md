@@ -113,6 +113,10 @@ the change.
 | `tooling/blacksand-t3/lib/pnpm.mjs` | the pinned pnpm and its digests |
 | `tooling/everblack/policy.mjs` | which advisory severities block an update |
 
+When upstream moves code a strip rule depends on, the app shows a hold and a **Help fix it**
+button. It opens an agent session that finds the change, fixes the rule, runs the checks and
+offers you the pull request to post. Someone may have opened one already, so look first.
+
 For a T3 rule change, include the output of `blacksand t3 check` against the pinned release,
 and say which upstream commit moved the code. For a new dependency, say what it's for and why
 nothing already in the tree does it.

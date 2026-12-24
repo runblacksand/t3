@@ -88,5 +88,8 @@ test("no text from outside reaches the sentence, and the app refuses any it woul
   const { parseBlacksandEvaluation } = await import(pathToFileURL(path.join(dir, "parse.mjs")));
   const projected = uiEvaluationProjection({ ...state, detail: "ok" });
   assert.equal(parseBlacksandEvaluation(projected).detail, "ok");
+  // Only an install that names a development checkout is a maintainer's.
+  const landing = (maintainer) => parseBlacksandEvaluation(uiEvaluationProjection({ ...state, maintainer: true }, { maintainer })).maintainer;
+  assert.deepEqual([true, false, undefined, "yes"].map(landing), [true, false, false, false]);
   for (const detail of bad) assert.equal(parseBlacksandEvaluation({ ...projected, detail }).detail, null);
 });

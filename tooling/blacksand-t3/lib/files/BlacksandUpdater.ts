@@ -67,6 +67,8 @@ export interface BlacksandEvaluation {
   readonly fallbackVersion: string | null;
   readonly detail: string | null;
   readonly repoRoot: string | null;
+  /** This install names a development checkout, so its owner can land a fix themselves. */
+  readonly maintainer: boolean;
   readonly verifiedBranch: string;
   readonly updatedAt: string;
 }
@@ -126,6 +128,7 @@ export function parseBlacksandEvaluation(raw: unknown): BlacksandEvaluation | nu
     fallbackVersion,
     detail,
     repoRoot,
+    maintainer: obj.maintainer === true,
     verifiedBranch,
     updatedAt,
   };

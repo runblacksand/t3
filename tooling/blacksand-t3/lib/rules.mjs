@@ -2501,6 +2501,7 @@ export const makeRules = ({ updater, build }) => [
           "  readonly fallbackVersion: string | null;\n" +
           "  readonly detail: string | null;\n" +
           "  readonly repoRoot: string | null;\n" +
+          "  readonly maintainer: boolean;\n" +
           "  readonly verifiedBranch: string;\n" +
           "  readonly updatedAt: string;\n" +
           "}\n\n" +
@@ -2517,6 +2518,7 @@ export const makeRules = ({ updater, build }) => [
           "  fallbackVersion: Schema.NullOr(Schema.String),\n" +
           "  detail: Schema.NullOr(Schema.String),\n" +
           "  repoRoot: Schema.NullOr(Schema.String),\n" +
+          "  maintainer: Schema.Boolean,\n" +
           "  verifiedBranch: Schema.String,\n" +
           "  updatedAt: Schema.String,\n" +
           "});\n",
