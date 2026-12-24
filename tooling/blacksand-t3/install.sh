@@ -489,7 +489,6 @@ mac_signing() {
     bin/t3 signing adopt ${vault[@]+"${vault[@]}"}
   else
     say "No Apple Development certificate found; creating a self-signed one"
-    say "Keychain will ask again after each update until you add one (tooling/blacksand-t3/docs/install/signing-macos.md)"
     bin/t3 signing init ${vault[@]+"${vault[@]}"}
   fi
 }

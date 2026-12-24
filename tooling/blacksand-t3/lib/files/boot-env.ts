@@ -29,6 +29,18 @@
   // T3 Code points it at the live ~/.t3.
   process.env.T3CODE_HOME = process.env.BLACKSAND_T3_HOME || nodePath.join(os.homedir(), ".blacksand/t3");
 
+  // A self-signed build's Keychain item is in a keychain of its own, which macOS locks at
+  // each login (setUpSafeStorage in blacksand-t3's lib/platform/macos.mjs). Unlock it before
+  // Chromium looks there. No such keychain, or a failure, leaves it to macOS to ask.
+  if (process.platform === "darwin" && process.type === "browser") {
+    const keychain = nodePath.join(process.env.T3CODE_HOME, "state", "safe-storage.keychain-db");
+    try {
+      const pass = require("node:fs").readFileSync(keychain.replace(/-db$/, "-pass"), "utf8").trim();
+      // On stdin, so the password is on no command line.
+      require("node:child_process").spawnSync("/usr/bin/security", ["-i"], { input: `unlock-keychain -p "${pass}" "${keychain}"\n`, stdio: ["pipe", "ignore", "ignore"], timeout: 5000 });
+    } catch {}
+  }
+
   // Electron's spellchecker downloads Hunspell dictionaries from Google's CDN on
   // Linux and Windows (macOS uses the system spellchecker). Off there, and the
   // download URL points nowhere in case anything turns it back on.

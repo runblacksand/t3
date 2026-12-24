@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { ensureRequestDir, publishShared } from "../shared-dir.mjs";
 import {
   LAUNCHER,
+  SHARED_STATE,
   STATE,
   WORK,
   capture,
@@ -77,10 +78,9 @@ const withPass = (pass) => ({ env: { ...process.env, [PASS_ENV]: pass } });
 // ---------------------------------------------------------------- signing --
 // macOS Keychain grants check the app twice: its code requirement (stable for
 // any certificate-signed build) and its "partition", which is the team ID for
-// Apple-issued certificates but the per-build cdhash for anything else. So only
-// an Apple-issued identity (a free Apple Development certificate is enough)
-// stops the Safe Storage prompts after updates. The self-signed identity
-// remains as a fallback. The identity lives in a dedicated keychain so the
+// Apple-issued certificates but the per-build cdhash for anything else. So with
+// a self-signed identity, the app's item goes in a keychain of its own, which
+// has no partitions (setUpSafeStorage). The identity lives in a dedicated keychain so the
 // scheduled job can sign without prompts. Naming a 1Password vault (`--vault`)
 // also keeps it there, for your other Macs; without one it never leaves this Mac.
 
@@ -142,6 +142,12 @@ function signingIdentity() {
   return apple ?? listIdentities(SIGNING_KEYCHAIN, { validOnly: false }).find((id) => id.name === SIGNING_CN) ?? null;
 }
 
+/** The user's keychain search list. */
+const userKeychains = () => capture("security", ["list-keychains", "-d", "user"])
+  .split("\n")
+  .map((line) => line.trim().replace(/^"|"$/g, ""))
+  .filter(Boolean);
+
 function sign(appPath) {
   const identity = signingIdentity();
   if (!identity) {
@@ -149,10 +155,7 @@ function sign(appPath) {
   }
   // codesign only resolves identities (and Apple's intermediate) from keychains
   // on the user search list, even with --keychain. Add ours for this one call.
-  const searchList = capture("security", ["list-keychains", "-d", "user"])
-    .split("\n")
-    .map((line) => line.trim().replace(/^"|"$/g, ""))
-    .filter(Boolean);
+  const searchList = userKeychains();
   run("security", ["list-keychains", "-d", "user", "-s", ...searchList, SIGNING_KEYCHAIN]);
   try {
     // --timestamp=none: never contact Apple's timestamp server.
@@ -161,6 +164,55 @@ function sign(appPath) {
     run("security", ["list-keychains", "-d", "user", "-s", ...searchList]);
   }
   log(`signed with ${identity.name} (${identity.hash.slice(0, 10)})`);
+}
+
+// The Keychain item Electron encrypts the app's saved connections with, by the names
+// Chromium looks for. In the login keychain, macOS lets only the exact build that made
+// it read it, unless Apple issued the certificate, so a self-signed app would ask for
+// the login password after every update. macOS doesn't do that to a keychain outside
+// ~/Library/Keychains: there, any build with the same certificate may read the item,
+// and other apps are refused. lib/files/boot-env.ts unlocks it at each start.
+const SAFE_STORAGE = "blacksand-t3 Safe Storage";
+const SAFE_STORAGE_ACCOUNT = "blacksand-t3 Key";
+const SAFE_KEYCHAIN = path.join(SHARED_STATE, "safe-storage.keychain-db");
+const SAFE_KEYCHAIN_PASS = path.join(SHARED_STATE, "safe-storage.keychain-pass");
+
+/**
+ * Gives a self-signed app that keychain, on its first install: an item already in the
+ * login keychain stays there, because what it encrypted needs it. When the certificate
+ * changes later, the same secret is stored again for the new one. `security` may read
+ * the item too, for that.
+ */
+function setUpSafeStorage() {
+  const identity = signingIdentity();
+  if (!identity) return;
+  const find = (keychain, ...args) => childProcess.spawnSync("security", ["find-generic-password", "-s", SAFE_STORAGE, ...args, keychain], { encoding: "utf8", timeout: 10_000 });
+  if (!fs.existsSync(SAFE_KEYCHAIN) || !fs.existsSync(SAFE_KEYCHAIN_PASS)) {
+    const login = path.join(os.homedir(), "Library", "Keychains", "login.keychain-db");
+    if (APPLE_IDENTITY.test(identity.name) || find(login).status === 0) return;
+    fs.mkdirSync(SHARED_STATE, { recursive: true, mode: 0o700 });
+    fs.rmSync(SAFE_KEYCHAIN, { force: true });
+    createKeychain(SAFE_KEYCHAIN, SAFE_KEYCHAIN_PASS);
+  }
+  const pass = fs.readFileSync(SAFE_KEYCHAIN_PASS, "utf8").trim();
+  securityWithPassword(["unlock-keychain", "-p", pass, SAFE_KEYCHAIN], pass);
+  const item = find(SAFE_KEYCHAIN);
+  // Its comment names the certificate it was stored for.
+  if (item.status !== 0 || !item.stdout.includes(identity.hash)) {
+    const secret = (item.status === 0 && find(SAFE_KEYCHAIN, "-w").stdout?.trim()) || crypto.randomBytes(16).toString("base64");
+    if (item.status === 0) run("security", ["delete-generic-password", "-s", SAFE_STORAGE, SAFE_KEYCHAIN], { stdio: "ignore" });
+    securityWithPassword(["add-generic-password", "-s", SAFE_STORAGE, "-a", SAFE_STORAGE_ACCOUNT, "-j", identity.hash, "-w", secret, "-T", APP, "-T", "/usr/bin/security", SAFE_KEYCHAIN], secret);
+  }
+  const searchList = userKeychains();
+  if (!searchList.includes(SAFE_KEYCHAIN)) run("security", ["list-keychains", "-d", "user", "-s", ...searchList, SAFE_KEYCHAIN]);
+}
+
+/** Creates a keychain with a random password, kept beside it, and no auto-lock timeout. */
+function createKeychain(keychain, passFile) {
+  const pass = newPassphrase();
+  fs.writeFileSync(passFile, pass, { mode: 0o600 });
+  securityWithPassword(["create-keychain", "-p", pass, keychain], pass);
+  run("security", ["set-keychain-settings", keychain]);
 }
 
 function requireOp() {
@@ -221,13 +273,7 @@ function storeBundle(file, exists, vaultArgs) {
  * and the Keychain need only the same certificate each time, not one macOS trusts.
  */
 function installIdentity(p12, passphrase) {
-  if (!fs.existsSync(SIGNING_KEYCHAIN)) {
-    const pass = crypto.randomBytes(24).toString("base64url");
-    fs.writeFileSync(SIGNING_KEYCHAIN_PASS, pass, { mode: 0o600 });
-    securityWithPassword(["create-keychain", "-p", pass, SIGNING_KEYCHAIN], pass);
-    // No auto-lock timeout; `sign` unlocks it with the stored password anyway.
-    run("security", ["set-keychain-settings", SIGNING_KEYCHAIN]);
-  }
+  if (!fs.existsSync(SIGNING_KEYCHAIN)) createKeychain(SIGNING_KEYCHAIN, SIGNING_KEYCHAIN_PASS);
   const pass = fs.readFileSync(SIGNING_KEYCHAIN_PASS, "utf8").trim();
   securityWithPassword(["unlock-keychain", "-p", pass, SIGNING_KEYCHAIN], pass);
   securityWithPassword(["import", p12, "-k", SIGNING_KEYCHAIN, "-P", passphrase, "-T", "/usr/bin/codesign"], passphrase);
@@ -488,7 +534,7 @@ export default {
   slots: { installed: APP, previous: APP_PREVIOUS, outgoing: APP_OUTGOING },
 
   /** After a build went in: nothing more on macOS. */
-  afterActivate() {},
+  afterActivate: setUpSafeStorage,
 
   launch() {
     if (!fs.existsSync(APP)) throw new Error(`${APP} is not installed; run \`blacksand t3 update\` first`);
@@ -559,7 +605,7 @@ export default {
   statusLines() {
     const identity = signingIdentity();
     if (!identity) return ["signing:   required (run ./install.sh, or `blacksand t3 signing adopt`)"];
-    const note = APPLE_IDENTITY.test(identity.name) ? "" : " (self-signed: Keychain prompts after each update)";
+    const note = APPLE_IDENTITY.test(identity.name) ? "" : fs.existsSync(SAFE_KEYCHAIN) ? " (self-signed)" : " (self-signed: Keychain prompts after each update)";
     return [`signing:   ${identity.name} (${identity.hash.slice(0, 10)})${note}`];
   },
 

@@ -83,8 +83,8 @@ The restored threads belong to the Local environment.
 ## Open the app
 
 Run `blacksand t3 launch`, or open T3 Code (blacksand) from Applications or your launcher.
-On macOS, after the first build signed with a certificate, macOS asks twice
-for the app's Keychain item. Click **Always Allow** both times.
+If macOS asks for the app's Keychain item, click **Always Allow**
+([when it does](signing-macos.md)).
 
 The Local environment runs agents as you, with access to your home. If this desktop
 should run no agents of its own, turn the Local environment off in **Settings →
