@@ -43,6 +43,10 @@ A report without a usable package inventory fails. Compare the inventory
 against the expected targets and keep scanner errors fatal in CI.
 OSV records that only supply a CVSS vector remain unclassified.
 
+The report reader blocks every high finding, including ones that can only crash
+the program, because that matters for a server. The T3 updater passes each
+advisory's ratings to `severityOf`, which makes those a notice for a desktop app.
+
 ## Blacksand T3
 
 The updater imports `policy.mjs` directly and includes it in the verified

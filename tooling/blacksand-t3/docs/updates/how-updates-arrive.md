@@ -64,19 +64,35 @@ The advisory service sees requests for public data and advisory IDs. Registry
 checks still request npm metadata for changed packages. The first refresh
 downloads a full export. Later checks fetch changes, with a full refresh after a
 week or a gap in the change list. The owner cache in
-`~/.blacksand/t3/state/advisories.json` is shared across worktrees and separate
+`~/.blacksand/t3/state/advisories-2.json` is shared across worktrees and separate
 from compiled output. Online checks can reuse a refresh for five minutes.
 The updater also keeps the installed inventory in `~/.blacksand/t3/state/installed.json`,
 so a check from another clone or worktree compares with the same build.
 
 The [Everblack policy](../../../everblack/README.md) classifies advisory matches.
-Malware, signed revocations and unknown severity block installation.
-Unreviewed high and critical findings also block, unless the installed build already
-has the same advisory in the same package: refusing the update would keep that exposure
-and every other fix out. Such a finding is reported as `already installed`, and T3 still
-tries to repair it. A first install has nothing to compare with, so every high or critical
-finding blocks it. The comparison uses the whole workspace's inventory, not only what the
-app ships. For high, critical and
+Checks decide which version you get, not whether you get one:
+
+- **Malware, signed revocations and unknown severity** always reject a release.
+- **A high or critical finding that could compromise the machine** rejects a release,
+  unless a signed review covers it or the installed build already has the same advisory
+  in the same package. Refusing the update would keep that exposure and every other fix
+  out, so it's reported as `not new`.
+- **A high or critical finding that can only crash or slow the program** is a notice,
+  `CRASH-ONLY`. That takes every CVSS 3 or 4 rating the advisory has saying that no data
+  is exposed and nothing is changed. A missing, older or unreadable rating counts as one
+  that could compromise the machine.
+- **Projects no build here uses** (upstream's docs and marketing sites, mobile apps, evals
+  and infrastructure, listed in `lib/lockfile.mjs`) are neither installed nor checked. The
+  build stops if pnpm installs a package outside the checked set. A project upstream adds
+  is used and checked until it's listed.
+
+A first install tries the newest releases under those rules, then lands on the signed
+baseline (`pin.json`'s floor). Vulnerabilities in the baseline are repaired where a fix is
+compatible and reported otherwise. Only malware, a revocation or a failed build or network
+check stops a baseline install; a newly signed baseline fixes that for everyone. The
+installed comparison uses the workspace inventory, not only what the app ships.
+
+For high, critical and
 moderate findings, T3 looks for the smallest newer stable version on the same
 compatible release line that satisfies the workspace and every known parent
 range. It also tries low findings during builds. Optional repairs must be

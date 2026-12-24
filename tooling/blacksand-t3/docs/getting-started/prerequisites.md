@@ -64,7 +64,7 @@ These steps work on Apple silicon or Intel. Run them from your admin account.
    must be on the same `PATH`.
 4. **1Password app.** Sign in, and turn on **Settings → Developer → Integrate with
    1Password CLI**. On macOS, `install.sh` keeps the shared code-signing certificate
-   in 1Password, and it stops if the app is missing
+   in 1Password, and it stops before installing anything if the app is missing
    ([signing](../install/signing-macos.md)). It installs the 1Password CLI itself.
    If 1Password is also your SSH agent, turn on **Use the SSH agent**
    ([your SSH key](../accounts/agent-accounts.md#your-ssh-key)). Don't use

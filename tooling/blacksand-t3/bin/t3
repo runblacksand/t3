@@ -133,7 +133,7 @@ delete process.env[HANDED_ENV];
 let isRerun = false;
 const ACTIVATION = path.join(STATE, "activation.json");
 const DRIFT_DIR = path.join(STATE, "drift");
-const FEED = path.join(SHARED_STATE, "advisories.json");
+const FEED = path.join(SHARED_STATE, "advisories-2.json");
 const PROTECTION = path.join(STATE, "protection-status.json");
 // The installed build's inventory, for checks run from another clone or worktree of this user.
 const INSTALLED = path.join(SHARED_STATE, "installed.json");
@@ -301,7 +301,8 @@ function checkStaged(build) {
   const packages = validateInventory(build.inventory);
   if (reviewExpired(packages, build.checkedAt)) throw hold("dependency_risk", "Dependency review expired. Rebuild the update.");
   const { index } = feed && fresh(feed.checkedAt) ? feed : loadFeed(FEED);
-  requireSafe(packages, index, undefined, alreadyInstalled(readJson(CURRENT, {}), index));
+  const current = readJson(CURRENT, {});
+  requireSafe(packages, index, undefined, current.sha ? alreadyInstalled(current, index) : new Set(build.known));
 }
 
 function stagedProblem(build) {
@@ -309,12 +310,14 @@ function stagedProblem(build) {
   catch (error) { return error.message; }
 }
 
-async function buildUpstream(sha, version, current, { lockText = null, checkOnly = false, verifiedHead = null, typecheckOnly = false, compileRequest = null } = {}) {
+async function buildUpstream(sha, version, current, { lockText = null, checkOnly = false, verifiedHead = null, typecheckOnly = false, compileRequest = null, firstBaseline = false } = {}) {
   if (typecheckOnly && !checkOnly) throw new Error("typecheck-only runs cannot produce an installable artifact");
   checkRelease(sha);
   const { bytes, index } = await onlineFeed();
-  const known = alreadyInstalled(current, index);
-  const { expected, repairs, prunable } = await planRepairs(lockText ?? await readUpstreamLockfile(sha, { verifiedHead }), index, { log, opportunistic: true, known });
+  lockText ??= await readUpstreamLockfile(sha, { verifiedHead });
+  // The signed baseline is what a first install lands on: repaired where it can be, never refused for a vulnerability.
+  const known = firstBaseline ? carriedFindings(lockIdentities(lockText), index) : alreadyInstalled(current, index);
+  const { expected, repairs, prunable } = await planRepairs(lockText, index, { log, opportunistic: true, known });
   if (repairs.length) {
     const skew = await clockProblem();
     if (skew) throw makeRoutedError(skew, "owner", "clock_skew");
@@ -337,7 +340,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
         onDrift: (found) => (drift = found),
       });
       if (!typecheckOnly) requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log, known);
-      return { ...result, drift };
+      return { ...result, drift, known: [...known] };
     }
     let result = null;
     const args = [
@@ -364,12 +367,12 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
     });
     if (typecheckOnly) {
       if (!result?.typechecked) throw new Error("the build account did not confirm the typecheck");
-      return { ...result, drift };
+      return { ...result, drift, known: [...known] };
     }
     if (!result?.artifact) throw new Error("the build account finished without an app");
     assertArtifactInDir(result.artifact, expectedOut);
     requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log, known);
-    return { ...result, drift };
+    return { ...result, drift, known: [...known] };
   } catch (error) {
     if (drift) {
       saveDriftReport(drift, { check: true });
@@ -1319,11 +1322,12 @@ async function buildStageVerifyAndActivate(build, current, opts, { lockText = nu
     const session = verifiedHead && verifiedHead === build.policyHead && !build.explicitRef &&
       !opts.unpinned && opts["soak-hours"] === undefined && !opts.force && !opts["no-cache"]
       ? compilationFor(build.sha, build.version, true) : null;
-    const { artifact, inventory, skipped, drift, compilation } = await buildUpstream(build.sha, build.version, current, {
-      verifiedHead, lockText, compileRequest: session?.request,
+    const { artifact, inventory, skipped, drift, compilation, known } = await buildUpstream(build.sha, build.version, current, {
+      verifiedHead, lockText, compileRequest: session?.request, firstBaseline: build.firstBaseline,
     });
     gates = buildGates();
     build.inventory = inventory;
+    if (!current.sha) build.known = known;
     build.skipped = skipped;
     build.baselines = nextBaselines(current, build.sha, skipped);
     const leftOut = skipped.length ? ` Left out: ${labelsOf(skipped).join(", ")} (blacksand t3 drift shows why).` : "";
@@ -1475,6 +1479,7 @@ async function update(opts) {
     policyDigest: pDigest,
     channel,
     explicitRef: Boolean(opts.ref),
+    firstBaseline: !current.sha && auth.entry?.mode === "floating" && sha === auth.entry.floor?.sha,
   };
   const expected = expectedBuild(opts);
   // Publish a newly discovered hold even if a download named an older SHA.
@@ -1584,7 +1589,7 @@ async function update(opts) {
       !current.sha &&
       !opts.ref &&
       !isFloorFallback &&
-      needs === "fix" &&
+      ["fix", "maintainer"].includes(needs) &&
       auth.entry?.mode === "floating" &&
       Boolean(auth.entry.floor);
     const floorVersion = canFloorFallback ? versionOf(auth.entry.floor.ref, auth.entry.floor.sha) : null;
@@ -1636,6 +1641,7 @@ async function update(opts) {
             policyDigest: pDigest,
             channel,
             explicitRef: false,
+            firstBaseline: true,
           };
           let floorLock = null;
           try {
