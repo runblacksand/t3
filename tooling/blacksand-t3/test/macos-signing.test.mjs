@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 const dataModule = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-async function staging(name, configured = true, copyStderr = "") {
+async function staging(name, configured = true, copyStderr = "", hooks = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blacksand-signing-test-"));
   const state = path.join(dir, "state"); fs.mkdirSync(state);
   if (configured) {
@@ -16,12 +16,13 @@ async function staging(name, configured = true, copyStderr = "") {
   const calls = [];
   const command = (cmd, args, options) => {
     calls.push([cmd, args, options]);
+    hooks[cmd]?.(args);
     return { status: 0, stdout: cmd === "security" && args[0] === "find-identity" ? `1) ${"A".repeat(40)} "${name}"\n` : "", stderr: cmd === "ditto" ? copyStderr : "" };
   };
   globalThis.__blacksandSigningFixture = { spawnSync: command, run: command, capture: () => '"/fixture/login.keychain-db"', log: () => {} };
   const util = dataModule(`export * from ${JSON.stringify(new URL("../lib/util.mjs", import.meta.url).href)}; export const STATE=${JSON.stringify(state)}; export const {run,capture,log}=globalThis.__blacksandSigningFixture;`);
   const url = new URL("../lib/platform/macos.mjs", import.meta.url);
-  let source = fs.readFileSync(url, "utf8").replace('import * as childProcess from "node:child_process";', 'const childProcess = globalThis.__blacksandSigningFixture;');
+  let source = fs.readFileSync(url, "utf8").replace('import * as childProcess from "node:child_process";', 'const childProcess = globalThis.__blacksandSigningFixture;').replace("SIGNING_PAUSE = 30_000", "SIGNING_PAUSE = 0");
   source = source.replace(/from "(\.\.?\/[^"\n]+)"/g, (_, relative) => `from ${JSON.stringify(relative === "../util.mjs" ? util : new URL(relative, url).href)}`);
   const before = process.env.BLACKSAND_T3_APPS;
   process.env.BLACKSAND_T3_APPS = path.join(dir, "apps");
@@ -50,6 +51,17 @@ test("stage leaves the app unsigned so scan and tripwire run before sign(), whic
   assert.equal(signatures.length, 1);
   assert.equal(signatures[0][1][signatures[0][1].indexOf("--sign") + 1], "A".repeat(40));
   assert.ok(result.calls.every(([cmd]) => cmd !== "op"));
+});
+test("signing waits out macOS refusing a good certificate for a while, and a failure that lasts doesn't mark the release bad", async () => {
+  const refuse = (times) => ({ codesign: () => { if (times-- > 0) throw new Error("codesign exited with 1"); } });
+  const passing = await staging("Blacksand T3 Local Signing", true, "", refuse(3));
+  assert.equal(passing.error, undefined);
+  assert.equal(passing.calls.filter(([cmd]) => cmd === "codesign").length, 4);
+  const lasting = await staging("Blacksand T3 Local Signing", true, "", refuse(Infinity));
+  assert.deepEqual([lasting.signError.needs, lasting.signError.reasonClass], ["retry", "signing_failed"], "tried again at the next check");
+  assert.equal(lasting.calls.filter(([cmd]) => cmd === "codesign").length, 8);
+  const last = lasting.calls.filter(([cmd, args]) => cmd === "security" && args[0] === "list-keychains" && args.includes("-s")).at(-1)[1];
+  assert.deepEqual(last.slice(4), ["/fixture/login.keychain-db"], "your keychain list is put back each time");
 });
 test("missing or unrelated configured identities refuse signing without ad-hoc signing", async () => {
   for (const [name, configured] of [["Other Identity", true], ["Blacksand T3 Local Signing", false]]) {

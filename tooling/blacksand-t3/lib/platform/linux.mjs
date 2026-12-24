@@ -167,7 +167,7 @@ export default {
   requestsDir: null,
 
   notify(title, message) {
-    if (commandExists("notify-send")) childProcess.spawnSync("notify-send", [title, message], { stdio: "ignore" });
+    if (commandExists("notify-send")) childProcess.spawnSync("notify-send", ["--app-name=T3 Code (blacksand)", title, message], { stdio: "ignore" });
   },
 
   statusLines: () => [],

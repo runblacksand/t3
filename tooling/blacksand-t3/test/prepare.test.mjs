@@ -9,6 +9,7 @@ import * as path from "node:path";
 import * as vm from "node:vm";
 
 import { saveInstallConfig } from "../lib/install-config.mjs";
+import { banners } from "../lib/notices.mjs";
 import { AGENT_ARGS, COMPONENT, draftPrompt, draftedChanges, prepareFix, runAgent, unpack } from "../lib/prepare.mjs";
 
 const scratch = (t) => {
@@ -122,7 +123,7 @@ test("one try for each held release, only for a rule fix, and only the updater's
     PREPARED: path.join(dir, "prepared"), STATE: dir, OUT_CHECK: dir, CURRENT: "", ROOT: dir, path, fs, Date,
     readNeedsState: () => hold, readDriftCapsule: () => capsule, requireBuilder: () => {}, versionOf: () => "1.2.3", log: () => {}, console: { log: () => {} },
     readJson: (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback), writeJsonAtomic: (file, value) => fs.writeFileSync(file, JSON.stringify(value)),
-    platform: { notify: (_, text) => told.push(text) }, sanitizeGuest: (text) => ({ text }),
+    platform: { notify: (_, text) => told.push(text) }, banners, sanitizeGuest: (text) => ({ text }),
     prepareFix: async () => { tries.push(1); return tries.length === 1 ? { status: "ready", patch: "the patch" } : { status: "stuck", why: "no" }; },
   });
   vm.runInContext(cli.slice(cli.indexOf("async function cmdPrepareFix("), cli.indexOf("/** The packaged server runs on a disposable copy.")), context);
