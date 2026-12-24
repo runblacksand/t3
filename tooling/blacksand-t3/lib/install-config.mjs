@@ -131,6 +131,7 @@ export function validateInstallConfig(config, file = INSTALL_CONFIG) {
   if (!ROLES.includes(config.role)) throw bad(`unknown role ${JSON.stringify(config.role)}`);
   if ("unisolatedBuild" in config && typeof config.unisolatedBuild !== "boolean") throw bad(`unisolatedBuild is ${JSON.stringify(config.unisolatedBuild)}, not true or false`);
   if ("externalSchedule" in config && typeof config.externalSchedule !== "boolean") throw bad(`externalSchedule is ${JSON.stringify(config.externalSchedule)}, not true or false`);
+  if ("prepareFixes" in config && typeof config.prepareFixes !== "boolean") throw bad(`prepareFixes is ${JSON.stringify(config.prepareFixes)}, not true or false`);
   if ("devRepo" in config && config.devRepo !== null) {
     if (typeof config.devRepo !== "string" || !path.isAbsolute(config.devRepo) || /[\0\n\r]/.test(config.devRepo)) {
       throw bad(`devRepo=${JSON.stringify(config.devRepo)} isn't an absolute path`);
@@ -188,7 +189,7 @@ export function applyInstallConfig(config, env = process.env) {
  * time) and the locations in `env`, replacing the file whole. An invalid saved file is overwritten only
  * when a role is given, since its role can't be trusted.
  */
-export function saveInstallConfig({ role, unisolatedBuild = false, externalSchedule = false, devRepo = undefined, env = startEnv, file = INSTALL_CONFIG } = {}) {
+export function saveInstallConfig({ role, unisolatedBuild = false, externalSchedule = false, devRepo = undefined, prepareFixes = undefined, env = startEnv, file = INSTALL_CONFIG } = {}) {
   let previous = null;
   try {
     previous = readInstallConfig(file);
@@ -211,11 +212,14 @@ export function saveInstallConfig({ role, unisolatedBuild = false, externalSched
       chosenDevRepo = normal(devRepo);
     }
   }
+  const prepares = prepareFixes ?? previous?.prepareFixes ?? false;
+  if (prepares && chosenDevRepo === null) throw new Error("--prepare-fixes is for a maintainer's machine; give its checkout with --dev-repo too");
   const config = {
     role: chosen,
     unisolatedBuild: unisolatedBuild === true,
     externalSchedule: externalSchedule === true,
     ...(chosenDevRepo !== null ? { devRepo: chosenDevRepo } : {}),
+    ...(prepares ? { prepareFixes: true } : {}),
     env: locations,
     savedAt: new Date().toISOString(),
   };

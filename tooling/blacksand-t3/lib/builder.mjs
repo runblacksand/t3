@@ -174,8 +174,35 @@ export function verifySnapshot({ root = ROOT, sha = null, advisories = null } = 
   return snapshot;
 }
 
+let candidate = null;
+
+/** Runs `work` with the build account given the component in the repository copy `dir`, a draft (lib/prepare.mjs), instead of this clone's. */
+export async function withCandidate(dir, work) {
+  candidate = path.join(dir, SNAPSHOT_COMPONENT);
+  try {
+    return await work();
+  } finally {
+    candidate = null;
+  }
+}
+
+/** Tests about the build account itself, which can't pass inside it. */
+const NOT_AS_BUILDER = ["pinned-pnpm.test.mjs", "build-tripwire.test.mjs", "build-tripwire-exec.test.mjs"];
+
+/** Runs the fast tests of the repository copy in `root` as the build account; throws with what failed. */
+export function testAsBuilder(root) {
+  const archive = spawnSync("tar", ["-C", root, "-cf", "-", "."], { maxBuffer: 256 << 20 });
+  if (archive.status !== 0) throw new Error("couldn't pack the draft for its tests");
+  const script = 'd="$1/tmp/draft-tests"; rm -rf "$d" && mkdir -p "$d" && tar -C "$d" -xf - && cd "$d" && git init -q . && shift && "$@"; code=$?; rm -rf "$d"; exit $code';
+  const tests = fs.readdirSync(path.join(root, SNAPSHOT_COMPONENT, "test")).filter((name) => /\.test\.mjs$/.test(name) && !/\.deep\./.test(name) && !NOT_AS_BUILDER.includes(name));
+  const env = [`PATH=${builderPath()}`, `HOME=${BUILDER_HOME}`, `TMPDIR=${path.join(BUILDER_HOME, "tmp")}`, "LANG=en_US.UTF-8"];
+  const result = asBuilder(["/usr/bin/env", "-i", ...env, "/bin/sh", "-c", script, "sh", BUILDER_HOME, builderNode(), "--test", "--test-reporter=dot", ...tests.map((name) => `${SNAPSHOT_COMPONENT}/test/${name}`)],
+    { input: archive.stdout, maxBuffer: 64 << 20, timeout: 5 * 60_000 });
+  if (result.status !== 0) throw new Error(`the tests failed:\n${(result.stdout || result.stderr || "").slice(-8000)}`);
+}
+
 function syncCode(sha, verifiedHead, advisories, repairs, known) {
-  const archive = snapshotArchive({ sha, verifiedHead, advisories, repairs, known });
+  const archive = snapshotArchive({ ...(candidate ? { root: candidate } : { verifiedHead }), sha, advisories, repairs, known });
   const install = 'rm -rf "$1/code.new" && mkdir -p "$1/code.new" "$1/tmp" && tar -C "$1/code.new" -xf - && rm -rf "$1/code" && mv "$1/code.new" "$1/code"';
   const result = asBuilder(["/bin/sh", "-c", install, "sh", BUILDER_HOME], { input: archive });
   if (result.status !== 0) throw new Error(`couldn't copy the code to ${BUILDER_USER}: ${result.stderr}`);

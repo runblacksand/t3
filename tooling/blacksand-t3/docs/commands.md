@@ -40,6 +40,7 @@ This page is a reference, not a block to paste.
 | `blacksand t3 schedule --day monday --hour 4` | schedule them weekly at 4:00, or daily with `--day daily` |
 | `blacksand t3 unschedule` | turn off scheduled updates |
 | `blacksand t3 configure --role host` | save the role (`ui`, `host` or `both`) and install locations. `install.sh` runs it |
+| `blacksand t3 configure --prepare-fixes` | on a maintainer's Mac, [draft a fix](updates/prepared-fixes.md) when a rule breaks (`--no-prepare-fixes` stops it). `blacksand t3 prepare-fix` tries now |
 | `blacksand t3 signing status` | show the signing identity (macOS). `signing adopt` and `signing init` set one up on this Mac; with `--vault V` they also share it through 1Password, and `signing import --vault V` fetches it |
 
 `configure --role` saves the role. To move the scheduled job too, run `schedule`
