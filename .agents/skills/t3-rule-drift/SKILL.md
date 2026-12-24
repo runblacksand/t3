@@ -28,6 +28,8 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
    - `host.superseded === true` means this evidence is stale (any CLI edit changes the digest), not that the drift is resolved. Run `./tooling/blacksand-t3/bin/t3 check --ref <host.toSha> --build` (or for the newest held release `./tooling/blacksand-t3/bin/t3 status` shows); a plain `check` never typechecks. It's resolved only if that passes. If it fails, follow a newer capsule (`./tooling/blacksand-t3/bin/t3 drift show --json` without an id is the latest), or keep working from this one if there is none.
    - `host.typecheck: "not_run"` means the final stripped configuration wasn't typechecked, so `guest.typeErrors: null` is unknown, not clean.
 
+   - A `fix` hold can list `guest.unfamiliarHosts`: hosts in the broken rules' own files. Your rule must remove or neutralize each one, so read what upstream does with it. Never add one to `lib/known-hosts.txt`. Comments, stories, testkits and benchmarks need no rule: `defuseHosts` handles them.
+
 2. **Zoom into each broken rule (L2):**
    ```sh
    ./tooling/blacksand-t3/bin/t3 drift rule <drift_id> <rule_id> --level L2 --json
@@ -44,6 +46,7 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
 
 4. **Review behavior and update rules minimally:**
    For privacy-sensitive changes always read the surrounding diff and source, even with a clear L2 match. Trace triggers through callers and side effects, including background polls, retries, downloads and fallbacks. Name the invariant and test both the intended behavior and a changed or duplicate anchor.
+   Prefer an anchor where upstream defines the behavior over one where it's composed or called, and the smallest text that identifies it: definitions move less often.
    Edit `tooling/blacksand-t3/lib/rules.mjs` (and companion files under `tooling/blacksand-t3/lib/files/` if needed) to re-anchor the broken rule onto upstream's moved code while preserving its exact security/privacy invariant. Add or update unit tests under `tooling/blacksand-t3/test/`.
 
 5. **Collect independent results.** If root `node_modules` is missing, run `npm ci --ignore-scripts` here. Run the following independently, even if a sibling check fails. Keep each exit status.

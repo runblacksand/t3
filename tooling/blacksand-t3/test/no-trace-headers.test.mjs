@@ -14,8 +14,7 @@ import { makeRules } from "../lib/rules.mjs";
 import { applyRules } from "../lib/strip-engine.mjs";
 import { featureIndex } from "../lib/features.mjs";
 
-// These fixtures cover the eager CLI and boolean download API at the signed floor.
-const rules = makeRules({ target: "4486ca2462680419078d820f6ca87bab9561d630", updater: { node: "/usr/bin/node", launcher: "/opt/blacksand/bin/t3", path: "/usr/bin" }, build: null });
+const rules = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/blacksand/bin/t3", path: "/usr/bin" }, build: null });
 const byId = (id) => rules.find((rule) => rule.id === id);
 const SERVER = "server/no-trace-headers";
 const DESKTOP = "desktop/no-trace-headers";
@@ -27,7 +26,9 @@ const BIN_CLI =
   'import * as Layer from "effect/Layer";\n' +
   'import { Argument, Command } from "effect/cli";\n' +
   "\n" +
-  "export const cli = makeCli();\n" +
+  "export const makeCli = (options?: {\n" +
+  "  readonly name?: string;\n" +
+  "}) => options;\n" +
   "\n" +
   "export function runCli() {\n" +
   "  extendConnectionAttemptTimeout();\n" +
@@ -90,7 +91,7 @@ test("the desktop app's root runs with trace propagation off", () => {
 test("the rules stop when upstream's code moves", () => {
   for (const [from, to] of [
     ['import * as Layer from "effect/Layer";\n', 'import { Layer } from "effect";\n'],
-    ["export const cli = makeCli();\n", "export const cli = makeCli({});\n"],
+    ["export const makeCli = (options?: {\n", "export const makeCli = (settings?: {\n"],
     ["    Effect.provide(layerCliRuntime),\n", "    Effect.provide(layerOtherRuntime),\n"],
   ]) {
     assert.equal(apply([SERVER], byId(SERVER).file, BIN_CLI.replace(from, to)).failures.length, 1, to);

@@ -69,7 +69,7 @@ function fixture(overrides = {}) {
   const events = [], calls = [], writes = [], capsules = [];
   const noop = () => {};
   const ctx = vm.createContext({
-    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop,
+    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(),
     planRepairs: () => ({ repairs: [], expected: new Map() }), onlineFeed: () => ({}),
     performance, verification, typecheckGates, buildGates, networkFailure, buildDriftCapsule, sanitizeGuest, checkFloors, needsFloorRaise, USE_BUILDER: false,
     floorLine, channelEntry, pinReleaseOf, upgradedEntry, upgradeProblem, isReleaseTag,

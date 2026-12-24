@@ -68,23 +68,6 @@ const Effect = {
 };
 
 for (const [version, fixture] of Object.entries(fixtures)) {
-  test(`${version}: analytics is a no-op and its exact layer stays strict`, () => {
-    const id = "server/analytics-noop-layer";
-    const out = applies(id, fixture.analytics);
-    const sentinel = {};
-    const service = vm.runInNewContext(stripTypeScriptTypes(`[${out}][0]`), {
-      Effect: { void: sentinel, succeed: (value) => ({ succeeded: value }) },
-      Layer: { provideMerge: (value) => value, succeed: (_, value) => value },
-      AnalyticsService: { AnalyticsService: { of: (value) => value } },
-    });
-    assert.deepEqual(service.record(), { succeeded: false }, "nothing queued");
-    assert.equal(service.recordOwners(), sentinel);
-    assert.equal(service.flush, sentinel);
-    assert.doesNotMatch(out, /AnalyticsService\.layer|ManagedPolicy\.layer/);
-    drifts(id, fixture.analytics + fixture.analytics);
-    drifts(id, fixture.analytics.replace("AnalyticsService.layer", "AnalyticsService.newLayer"));
-  });
-
   test(`${version}: disabled cloud parks activation before acquiring any cloud service`, () => {
     const id = "server/cloud-reconcile-off";
     const out = applies(id, fixture.cloud);
@@ -120,6 +103,32 @@ for (const [version, fixture] of Object.entries(fixtures)) {
     drifts(id, fixture.desktop.replace("!args.hasUpdateFeedConfig", "!args.feedConfigured"));
   });
 }
+
+test("6670: the analytics layer collects nothing, and its definition stays strict", () => {
+  const id = "server/analytics-noop-layer";
+  const line = "export const layer = Layer.effect(AnalyticsService, make);\n";
+  const out = applies(id, line);
+  const off = { effectiveTier: "off" };
+  class TelemetryLockedError { constructor(fields) { Object.assign(this, fields); } }
+  const service = vm.runInNewContext(`${stripTypeScriptTypes(out.replace("export ", ""))}\nlayer`, {
+    resolveTelemetryStatus: () => off, TelemetryLockedError,
+    Effect: { void: "void", succeed: (value) => ({ succeeded: value }), fail: (error) => ({ failed: error }) },
+    Stream: { never: "never", succeed: (value) => [value], concat: (a, b) => [...a, b] },
+    Layer: { succeed: (_, value) => value },
+    AnalyticsService: { of: (value) => value },
+  });
+  assert.deepEqual(Object.keys(service).sort(), ["flush", "record", "recordError", "recordOwners", "setTier", "status", "statusChanges", "watchOwners"]);
+  assert.equal(service.status.succeeded, off);
+  assert.equal(service.statusChanges.length, 2);
+  assert.equal(service.statusChanges[0], off);
+  assert.equal(service.record().succeeded, false);
+  assert.equal(service.recordError().succeeded, false);
+  assert.equal(service.setTier().failed.effectiveTier, "off");
+  for (const nothing of [service.flush, service.recordOwners(), service.watchOwners()]) assert.equal(nothing, "void");
+  assert.doesNotMatch(out, /Layer\.effect|\bmake\b/);
+  drifts(id, line + line);
+  drifts(id, line.replace("make)", "makeLive)"));
+});
 
 test("core privacy and execution-barrier rules stay strict", () => {
   for (const id of ["server/analytics-noop-layer", "server/cloud-reconcile-off", "desktop/updater-enabled", "server/no-tailscale-serve-config"]) {

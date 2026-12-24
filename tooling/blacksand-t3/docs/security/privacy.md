@@ -11,7 +11,7 @@ The [strip rules](../updates/upstream-rules.md) remove these from every build:
 
 | Removed | Rules (in `tooling/blacksand-t3/lib/rules.mjs`) |
 |---|---|
-| PostHog analytics and OTLP export | `server/analytics-noop-layer`, `server/analytics-defaults` |
+| usage analytics (`ingest.t3.codes`), the install ID and OTLP export. **Settings** shows telemetry locked off | `server/analytics-noop-layer`, `shared/telemetry-tier-off`, `server/analytics-defaults`, `shared/otel-export-off` |
 | T3 Connect, Clerk, the relay and its browser-side tracing (Axiom) | `server/cloud-public-config-off`, `server/cloud-reconcile-off`, `server/connect-reachability-off`, `server/relay-awareness-off`, `web/build-defines-empty`, `server/build-defines-empty` |
 | the model-manifest and LiteLLM pricing fetches | `server/model-manifest-bundled-only`, `server/litellm-rates-off` |
 | the UI's 5-minute npm poll for new `t3` releases, and the server-side lookup that replaced it | `web/no-npm-release-poll`, `server/no-npm-release-lookup` |

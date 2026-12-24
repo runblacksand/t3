@@ -19,7 +19,7 @@ import loopback from "./files/loopback.cjs";
 import { verifySnapshot } from "./builder.mjs";
 import { isRegistryVersion, parseLockfile, splitPackage } from "./lockfile.mjs";
 import { DEADLINES } from "./git.mjs";
-import { applyRules, findHosts, scanForbidden } from "./strip-engine.mjs";
+import { applyRules, defuseHosts, findHostSites, findHosts, scanForbidden } from "./strip-engine.mjs";
 import { decodeIndex, requireSafe } from "./protection.mjs";
 import { ageText, pool, lockIdentities } from "./gates.mjs";
 import { neededOverrides, readOverrides } from "./overrides.mjs";
@@ -162,13 +162,33 @@ export class ForbiddenArtifactError extends Error {
 }
 
 /**
+ * Who a strict failure is for, given the unfamiliar `hosts` the half-stripped source still
+ * names and every place (`sites`) it names a host. A host found only in files whose own rule
+ * broke is that rule's unfinished work, so the hold stays a rule fix and lists it. Any other
+ * is a security review. Neither builds, and the host scan runs again on the fixed source.
+ */
+export function routeStrictFailure(failure, strict, hosts, sites) {
+  if (!hosts.length) return failure;
+  const broken = new Set(strict.map(({ file }) => file).filter(Boolean));
+  const names = new Set(hosts.map(({ host }) => host));
+  const gates = { ...buildGates("strip"), sourceHosts: "failed" };
+  if (sites.every(({ host, file }) => !names.has(host) || broken.has(file))) {
+    failure.message += `\nThe files of the broken rules still name ${hosts.map(({ host, where }) => `${host} (${where})`).join(", ")}. The fixed rules must remove them; the host scan checks again.`;
+    return Object.assign(failure, { hosts, gates });
+  }
+  const blocked = new UnfamiliarHostsError(hosts);
+  blocked.message += "\n" + failure.message;
+  return Object.assign(blocked, { drift: failure.drift, ruleIds: failure.ruleIds, gates });
+}
+
+/**
  * Applies the strip rules to WORK, which holds upstream `sha`. Optional
  * features that drift fail open; strict rules stop the build.
  */
 export function strip({ sha, build = null, skipped = new Map(), baseline = null, version = null, onStep = () => {} }) {
   const target = mirrorOut(["rev-parse", "--verify", "HEAD^{commit}"], { dir: WORK });
   const pnpm = pnpmPinProblemIn(WORK);
-  const plain = makeRules({ updater: updaterPaths(), build: null, target });
+  const plain = makeRules({ updater: updaterPaths(), build: null });
   const featureOf = featureIndex(plain);
   const rulesById = new Map(plain.map((rule) => [rule.id, rule]));
   const describe = (strict = []) =>
@@ -184,12 +204,14 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
     if (pass > 1) checkoutWork(sha);
     const drift = skipped.size ? describe() : null;
     const rules = makeRules({
-      target,
       updater: updaterPaths(),
       build: build && { ...build, sha, skipped: driftSummary(drift) },
     });
     log(skipped.size ? `applying strip rules without: ${[...skipped.keys()].join(", ")}` : "applying strip rules");
     const failures = applyRules(WORK, rules.filter((rule) => !skipped.has(featureOf.get(rule.id))), { target });
+    const known = knownHosts();
+    const dead = defuseHosts(WORK, HOST_SCAN_DIRS, (host) => !isReservedHost(host) && !known.has(host.toLowerCase()));
+    if (dead.length) log(`rewrote ${dead.length} unfamiliar URL(s) in comments and unshipped files to .invalid: ${[...new Set(dead.map(({ host }) => host))].sort().join(", ")}`);
     const strict = leaveOutFailed(failures, featureOf, skipped);
     if (strict.length || pnpm) {
       const failure = new StrictDrift(stopMessage({ strict, pnpm }), strict.length ? describe(strict) : null, {
@@ -197,16 +219,7 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
         pnpmProblem: pnpm,
       });
       // Static evidence only. The partially stripped tree can never be built.
-      const hosts = unknownSourceHosts();
-      if (hosts.length) {
-        const blocked = new UnfamiliarHostsError(hosts);
-        blocked.message += "\n" + failure.message;
-        blocked.drift = failure.drift;
-        blocked.ruleIds = failure.ruleIds;
-        blocked.gates = { ...buildGates("strip"), sourceHosts: "failed" };
-        throw blocked;
-      }
-      throw failure;
+      throw routeStrictFailure(failure, strict, unknownSourceHosts(), findHostSites(WORK, HOST_SCAN_DIRS));
     }
     if (!failures.length) {
       if (skipped.size) log(`left out: ${[...skipped.keys()].join(", ")}`);
@@ -523,10 +536,11 @@ function pruneStore() {
  * Builds `sha` into an unsigned app in `outDir` (default OUT). Owner-side
  * scanArtifact, packaged networkCheck, signing, and activation run after handoff.
  */
-export async function buildArtifact({ repairs = [], advisories = fs.readFileSync(new URL("../advisories.gz", import.meta.url)), sha, version, platform, changes = null, baseline = null, baselines = {}, outDir = OUT, onDrift = () => {}, typecheckOnly = false, compileRequest = null }) {
+export async function buildArtifact({ repairs = [], known = [], advisories = fs.readFileSync(new URL("../advisories.gz", import.meta.url)), sha, version, platform, changes = null, baseline = null, baselines = {}, outDir = OUT, onDrift = () => {}, typecheckOnly = false, compileRequest = null }) {
   if (IS_BUILDER) {
     const snap = verifySnapshot({ sha, advisories });
     repairs = snap.repairs;
+    known = snap.known ?? [];
     if (!snap.pinnedBy && snap.policyMode !== "floating") log(`building ${sha.slice(0, 10)}, which pin.json doesn't pin or float`);
   }
   const stages = platform.beginBuild();
@@ -545,7 +559,7 @@ export async function buildArtifact({ repairs = [], advisories = fs.readFileSync
     const opts = { cwd: WORK, env: buildEnv() };
     if (!runsAsBuilder()) seedVitePlusHome(VITE_PLUS_HOME);
     checkVitePlusHome(VITE_PLUS_HOME);
-    const inventory = await installDependencies(opts, sha, decodeIndex(advisories), repairs);
+    const inventory = await installDependencies(opts, sha, decodeIndex(advisories), repairs, new Set(known));
     gate = "typecheck";
     progress("typechecking");
     const [stripped, icon] = await Promise.all([
@@ -563,6 +577,7 @@ export async function buildArtifact({ repairs = [], advisories = fs.readFileSync
       const request = IS_BUILDER && (outDir === OUT_CHECK || outDir === OUT) && !stripped.skipped.size ? compileRequest : null;
       fs.writeFileSync(path.join(stages.tmpdir, "advisories.gz"), advisories);
       opts.env.BLACKSAND_T3_REPAIRED = JSON.stringify(repairs.map(r => r.selector));
+      opts.env.BLACKSAND_T3_KNOWN_FINDINGS = JSON.stringify([...known]);
       compilation = await packageApp(version, platform, opts, stages, request, stripped.skipped.has("app-icon") ? {} : icon, inventory);
     }
     try {
@@ -599,7 +614,7 @@ export function resolveLockfile(opts = { cwd: WORK, env: buildEnv() }, { pnpm = 
   return fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8");
 }
 
-async function installDependencies(opts, sha, index, repairs) {
+async function installDependencies(opts, sha, index, repairs, known) {
   const overrides = [...readOverrides(), ...repairs];
   log("installing dependencies");
   const baseText = fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8");
@@ -612,7 +627,7 @@ async function installDependencies(opts, sha, index, repairs) {
   const effective = fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8");
   checkLinksInTree(effective, opts.cwd, tree);
   const inventory = lockIdentities(effective);
-  requireSafe(inventory, index, log);
+  requireSafe(inventory, index, log, known);
   run(verifiedPnpm(), ["install", "--frozen-lockfile", "--no-trust-lockfile", "--ignore-pnpmfile"], opts);
   if (fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8") !== effective) throw new Error("Frozen install changed its checked lockfile");
   return inventory;
@@ -642,8 +657,8 @@ export function checkRules(ref, { baseline = null } = {}) {
         needs: error.needs,
         reasonClass: error.reasonClass,
         ruleIds: error.ruleIds,
-        gates: buildGates("strip"),
-        unfamiliarHosts: [],
+        gates: error.gates ?? buildGates("strip"),
+        unfamiliarHosts: error.hosts ?? [],
       };
     }
     if (error instanceof UnfamiliarHostsError) {

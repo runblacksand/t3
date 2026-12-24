@@ -9,7 +9,7 @@ import { dependencyAgeGate, validateInventory } from "../lib/gates.mjs";
 import { HttpError } from "../lib/http.mjs";
 import { hashArtifact, verifyActivationReceipt, writeActivationReceipt } from "../lib/ledger.mjs";
 import { checkResolution, expectedPackages } from "../lib/resolution.mjs";
-import { affected, assess, checkRelease, fresh, MAX_AGE, parsePolicy, requireSafe, reviewed, reviewExpired } from "../lib/protection.mjs";
+import { affected, assess, carriedFindings, checkRelease, fresh, MAX_AGE, parsePolicy, requireSafe, reviewed, reviewExpired } from "../lib/protection.mjs";
 import { fakeStage, lockfile, scratch } from "./stage-fixtures.mjs";
 import { soakHoursFor } from "../lib/upstream.mjs";
 
@@ -75,6 +75,30 @@ test("malware and revocations win over any review, other findings stay visible",
   assert.equal(assess(inventory, index, policy, now + 1000).blocked.length, 1);
 });
 
+test("a finding the installed build already has doesn't block, and nothing else is let through", () => {
+  const other = "other@1.0.0";
+  const findings = (severity, name = "@scope/lib", advisory = id) => new Map([[name, [[advisory, severity, ["1.0.1", "1.0.2", "1.0.0"]]]]]);
+  const blocked = (candidate, index, known, changes = {}) => assess(candidate, index, { ...rules, ...changes }, now, known).blocked.length;
+  for (const severity of ["HIGH", "CRITICAL"]) {
+    const index = findings(severity), known = carriedFindings(inventory, index);
+    assert.deepEqual([...known], ["@scope/lib " + id]);
+    assert.equal(blocked(inventory, index, known), 0);
+    assert.equal(blocked([["@scope/lib@1.0.2", integrity]], index, known), 0, "same package and advisory at another version");
+    assert.match(assess(inventory, index, rules, now, known).notices[0], /already installed/, "and it stays visible");
+    assert.equal(blocked(inventory, index), 1, "a first install stays strict");
+    assert.equal(blocked(inventory, findings(severity, undefined, "GHSA-new"), known), 1, "a new advisory");
+    assert.equal(blocked([[other, integrity]], findings(severity, "other"), known), 1, "the same advisory in another package");
+    assert.equal(blocked(inventory, index, known, { revokedPackages: [pkg] }), 1, "a revoked package");
+  }
+  for (const severity of ["MALWARE", "UNKNOWN"]) {
+    const index = findings(severity);
+    assert.equal(carriedFindings(inventory, index).size, 0);
+    assert.equal(blocked(inventory, index, new Set(["@scope/lib " + id])), 1, severity + " always blocks");
+  }
+  assert.throws(() => requireSafe(inventory, index), { reasonClass: "dependency_risk" });
+  requireSafe(inventory, index, undefined, carriedFindings(inventory, index));
+});
+
 test("a security override replaces the affected version and requires the fix without downgrading newer releases", async () => {
   const bad = "cross-spawn@7.0.6", fix = "cross-spawn@7.1.2", newer = "cross-spawn@7.1.3";
   const overrides = [{ selector: bad, version: "7.1.2", advisories: ["GHSA-ghv9-86vm-4v8m"] }];
@@ -96,6 +120,17 @@ test("stage-only malware stops the frozen install", async (t) => {
   fs.writeFileSync(path.join(stage.root, "advisories.gz"), gzipSync(JSON.stringify([["is-number", [["MAL-1", "MALWARE"]]]])));
   await assert.rejects(stage.install(), { reasonClass: "dependency_risk" });
   assert.deepEqual(stage.calls(), ["install --prod --lockfile-only --ignore-scripts"]);
+});
+
+test("the staged install knows the installed build's findings, and still refuses malware", async (t) => {
+  for (const [severity, passes] of [["HIGH", true], ["MALWARE", false]]) {
+    const stage = fakeStage();
+    t.after(() => fs.rmSync(stage.root, { recursive: true }));
+    fs.writeFileSync(path.join(stage.root, "advisories.gz"), gzipSync(JSON.stringify([["is-number", [["GHSA-1", severity]]]])));
+    stage.env.BLACKSAND_T3_KNOWN_FINDINGS = JSON.stringify(["is-number GHSA-1"]);
+    if (passes) await stage.install();
+    else await assert.rejects(stage.install(), { reasonClass: "dependency_risk" });
+  }
 });
 
 test("staging cannot restore an already repaired moderate version", async t => {
@@ -222,12 +257,13 @@ test("refresh reconciles a lagging archive, tied changes and withdrawals, never 
 
 test("an unchanged installed SHA is reassessed, a staged copy is refused, and a withdrawal clears the warning", async () => {
   const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
-  let report, alerts = 0;
+  let report, shared, installed = {}, alerts = 0;
   const current = { sha, inventory, checkedAt: date() };
   const ctx = vm.createContext({
-    PROTECTION: "", policy: rules, DRIFT_SCHEMA: "test", channelOfRef: () => "nightly",
+    PROTECTION: "", INSTALLED: "installed", CURRENT: "current", policy: rules, carriedFindings, DRIFT_SCHEMA: "test", channelOfRef: () => "nightly",
     checkRelease, assess, requireSafe, fresh, validateInventory, reviewExpired,
-    readJson: () => report, writeJsonAtomic: (_, value) => { report = value; },
+    readJson: (file) => file === "current" ? installed : file === "installed" ? shared : report,
+    writeJsonAtomic: (file, value) => { if (file === "installed") shared = value; else report = value; },
     log() {}, platform: { notify: () => alerts++ }, feed: { checkedAt: Date.now(), index: new Map() },
     onlineFeed: () => ctx.feed,
   });
@@ -240,6 +276,12 @@ test("an unchanged installed SHA is reassessed, a staged copy is refused, and a 
   await ctx.monitorInstalled(current);
   assert.equal(alerts, 1);
   assert.equal(ctx.installedRisk(current).reasonClass, "installed_risk");
+  // An update may keep a finding the installed build has, never bring one; a first install has none.
+  assert.deepEqual(shared.inventory, inventory);
+  ctx.checkStaged(current);
+  installed = { sha, inventory: [["@scope/lib@1.0.0", integrity]] };
+  assert.throws(() => ctx.checkStaged(current), { reasonClass: "dependency_risk" });
+  installed = {}; shared = {};
   assert.throws(() => ctx.checkStaged(current), { reasonClass: "dependency_risk" });
   ctx.feed.index = new Map();
   await ctx.monitorInstalled(current);

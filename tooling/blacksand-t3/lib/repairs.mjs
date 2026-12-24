@@ -34,6 +34,34 @@ const accepts = (range, version) => {
   catch { return false; }
 };
 
+/**
+ * Versions pnpm may drop when it resolves again for a repair: it installs a missing peer
+ * itself, and uses a version already in the graph when that satisfies the range. So every
+ * use of such a version is a registry package's peer range, which another expected version
+ * of the same package satisfies. A direct, regular or optional dependency is never one.
+ */
+async function mergeablePeers({ lock, parents, versions, expected, replaced, manifest }) {
+  const merged = new Set();
+  for (const [name, all] of versions) {
+    if (all.length < 2) continue;
+    for (const version of all) {
+      const pkg = name + "@" + version;
+      const uses = parents.get(pkg) ?? [];
+      if (!uses.length || replaced.has(pkg) || lock.constraints.has(pkg) || lock.patched.has(pkg) || lock.patched.has(name)) continue;
+      const others = all.filter(other => other !== version && expected.has(name + "@" + other) && !merged.has(name + "@" + other));
+      let mergeable = others.length > 0;
+      for (const [parent, field] of uses) {
+        if (!mergeable) break;
+        const info = field === name ? await manifest(parent) : null;
+        const range = info?.peerDependencies?.[name];
+        mergeable = Boolean(range) && !info.dependencies?.[name] && !info.optionalDependencies?.[name] && others.some(other => accepts(range, other));
+      }
+      if (mergeable) merged.add(pkg);
+    }
+  }
+  return merged;
+}
+
 // A later advisory can affect a previous repair, absent from the original lock.
 export function improvesInstalled(flagged, { expected, repairs }, locked) {
   return [...flagged].some(pkg => {
@@ -44,11 +72,11 @@ export function improvesInstalled(flagged, { expected, repairs }, locked) {
   });
 }
 
-export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null } = {}) {
+export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null, known = new Set() } = {}) {
   const lock = parseLockfile(text);
   const locked = lockIdentities(lock);
   const expected = expectedPackages(lock);
-  const { repairable, blocked } = assess(expected, index, policy, now);
+  const { repairable, blocked } = assess(expected, index, policy, now, known);
   if (opportunistic) {
     for (const pkg of expected.keys()) {
       if (matches(pkg, index).some(([, level]) => ["LOW", "NEGLIGIBLE"].includes(level))) repairable.add(pkg);
@@ -65,6 +93,13 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
     if (!versions.has(name)) versions.set(name, []);
     versions.get(name).push(version);
   }
+  // A locked version's registry manifest, only if it describes the locked bytes.
+  const manifest = async pkg => {
+    const { name, version } = splitPackage(pkg);
+    if (!locked.has(pkg)) return;
+    const info = (await meta(name))?.versions?.[version];
+    if (info && registryIntegrity(info.dist) === locked.get(pkg)) return info;
+  };
   const proposals = await pool(targets, 6, async selector => {
     const { name, version: old } = splitPackage(selector);
     if (!stable(old) || !chains.has(selector) || old.startsWith("0.0.") || lock.patched.has(selector) || lock.patched.has(name)) return;
@@ -72,12 +107,6 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
     const ranges = serverTar ? [] : [...(lock.constraints.get(selector) ?? [])];
     if (ranges.some(range => range === old || range === "=" + old)) return;
     const incoming = parents.get(selector) ?? [];
-    const manifest = async pkg => {
-      const { name, version } = splitPackage(pkg);
-      if (!locked.has(pkg)) return;
-      const info = (await meta(name))?.versions?.[version];
-      if (info && registryIntegrity(info.dist) === locked.get(pkg)) return info;
-    };
     try {
       const original = await manifest(selector);
       if (!original?._npmUser?.name || !original.repository) return;
@@ -103,9 +132,7 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
         const info = await manifest(parent);
         const constraints = [info?.optionalDependencies?.[name] ?? info?.dependencies?.[name], info?.peerDependencies?.[name]].filter(Boolean);
         if (!constraints.length) return;
-        const reviewed = review && review.parents[parent];
-        const approved = serverTar && reviewed?.serverTarPatch
-          ? { ...reviewed, existingPatch: reviewed.serverTarPatch } : reviewed;
+        const approved = review && review.parents[parent];
         if (approved && locked.get(parent) === approved.integrity && constraints.length === 1 &&
             info.dependencies?.[name] === approved.range && !info.peerDependencies?.[name] &&
             !lock.patched.has(splitPackage(parent).name) && lock.patched.get(parent) === approved.existingPatch) {
@@ -150,20 +177,22 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
     log("Proposed dependency repair: " + chains.get(fix.selector) + " → " + target);
   }
   try {
-    requireSafe(expected, index);
+    requireSafe(expected, index, undefined, known);
   } catch (error) {
-    const paths = targets.filter(pkg => expected.has(pkg) && matches(pkg, index).some(([, level]) => ["HIGH", "CRITICAL"].includes(level)));
+    const paths = targets.filter(pkg => expected.has(pkg) && assess([[pkg, expected.get(pkg)]], index, policy, now, known).blocked.length);
     const why = paths.map(pkg => chains.get(pkg) ?? pkg).slice(0, 10).join("; ");
     if (why) error.message = "No verified compatible fix for " + why + ". " + error.message;
     error.gates = { dependencies: "failed" };
     throw error;
   }
-  // Only descendants exclusively below replaced nodes may disappear. Any
-  // survivor must still match its original bytes, including shared children.
+  // Only replaced nodes, peers pnpm can merge, and descendants exclusively below
+  // them may disappear. Any survivor must still match its original bytes,
+  // including shared children.
   const prunable = new Set();
   if (repairs.length) {
     const replaced = new Set(repairs.map(r => r.selector));
-    const required = reachablePackages(lock, pkg => replaced.has(pkg));
+    const merged = await mergeablePeers({ lock, parents, versions, expected, replaced, manifest });
+    const required = reachablePackages(lock, pkg => replaced.has(pkg) || merged.has(pkg));
     for (const fix of repairs) required.add(splitPackage(fix.selector).name + "@" + fix.version);
     for (const pkg of reachablePackages(lock)) if (!required.has(pkg) && !replaced.has(pkg)) prunable.add(pkg);
   }

@@ -95,9 +95,10 @@ test("the build account's code carries pin.json, bound to the build's commit", (
   const clone = fakeClone();
   const repairs = [{ selector: "demo@1.0.0", version: "1.0.1", integrity: "sha512-AAAA" }];
   const advisories = Buffer.from("feed");
-  const code = unpack(snapshotArchive({ root: clone, sha: SHA, advisories, repairs }));
+  const code = unpack(snapshotArchive({ root: clone, sha: SHA, advisories, repairs, known: new Set(["demo GHSA-1"]) }));
   assert.deepEqual(fs.readdirSync(code).sort(), ["advisories.gz", "bin", "lib", "pin.json", SNAPSHOT_FILE].sort());
   assert.deepEqual(verifySnapshot({ root: code, sha: SHA, advisories }).repairs, repairs);
+  assert.deepEqual(verifySnapshot({ root: code, sha: SHA, advisories }).known, ["demo GHSA-1"]);
   assert.throws(() => verifySnapshot({ root: code, sha: SHA, advisories: Buffer.from("wrong") }), /snapshot mismatch/);
   assert.equal(fs.readFileSync(path.join(code, "pin.json"), "utf8"), fs.readFileSync(path.join(clone, "pin.json"), "utf8"));
   const snapshot = verifySnapshot({ root: code, sha: SHA });

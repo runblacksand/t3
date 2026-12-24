@@ -13,7 +13,10 @@ stops and the installed build stays.
    checkout never redirects a rule's write ([upstream rules](../updates/upstream-rules.md)).
 2. **Host scan.** After the rules run, the build checks every host that the app source
    it's about to build writes in a URL against `tooling/blacksand-t3/lib/known-hosts.txt`.
-   Code a rule removes isn't checked; code upstream moves is. It reads
+   Code a rule removes isn't checked; code upstream moves is. Before the scan, unfamiliar
+   hosts in comment-only lines and in stories, testkits and benchmarks are rewritten to a
+   dead `.invalid` name, and the log lists them. The scan itself makes no exception for those
+   files, so what it accepts is what gets built. It reads
    hosts the way a URL parser does, in lowercase and punycode, without userinfo or a
    trailing dot. IP literals count as hosts. The scan skips names under the reserved
    `.invalid`, `.test`, `.localhost` and `.example` TLDs, and it skips loopback
@@ -207,8 +210,9 @@ and cannot update a floor. Use `check --ref <sha> --build --json` for a full che
 `not_run`. The separate `skipped` list names omitted optional features.
 Without Chrome, the packaged server and CSP checks still run and the screen
 check is marked skipped. A rule failure also triggers a static host scan of
-the partially stripped tree. Findings there need review against the final
-tree. No code from that partial tree runs.
+the partially stripped tree. If every unfamiliar host is in a file whose own rule broke,
+the hold stays a rule fix and lists them; any other makes it a security review. Either
+way, the scan runs again on the fixed tree. No code from that partial tree runs.
 
 A failed check can return a drift ID. Inspect it with
 `drift show <id> --level L1 --json`. Guest diagnostics include package names
