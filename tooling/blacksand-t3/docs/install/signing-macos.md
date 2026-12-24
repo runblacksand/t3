@@ -3,7 +3,7 @@
 > **Applies to:** macOS, every role. Linux needs no signing, because its keyrings
 > don't tie access to an app's signature.
 
-T3 Code (blacksand) keeps its encryption key in your Keychain, as the item "blacksand Safe
+T3 Code (blacksand) keeps its encryption key in your Keychain, as the item "blacksand-t3 Safe
 Storage". macOS lets the app read it without asking only when both of these match
 what you approved:
 
@@ -13,14 +13,16 @@ what you approved:
   stays the same across builds. For any other certificate, it's the build's exact
   hash, so macOS asks again after every update.
 
-So blacksand-t3 signs its builds with an Apple Development certificate. It's free
-with any Apple Account. Only the first Mac needs Xcode. Signing never contacts Apple,
-because it requests no timestamp.
+An Apple Development certificate satisfies both. It's free with any Apple Account, and
+making one needs Xcode. Without one, blacksand-t3 signs with a certificate of its own and
+[keeps the item where macOS doesn't check the second](#without-an-apple-certificate). You
+don't need an Apple certificate for updates without prompts. Signing never contacts
+Apple, because it requests no timestamp.
 
 ## Set it up
 
 `install.sh` sets up a certificate on its own: your Apple Development certificate if
-your login keychain has one, and otherwise a [self-signed one](#the-self-signed-fallback).
+your login keychain has one, and otherwise a [self-signed one](#without-an-apple-certificate).
 It stays on this Mac. To switch from the self-signed one:
 
 1. In Xcode, open **Settings → Accounts** and add your Apple Account. Select
@@ -29,8 +31,8 @@ It stays on this Mac. To switch from the self-signed one:
    to allow, and adds Apple's intermediate certificate. It installs both into
    `state/signing.keychain-db`. That keychain is separate from your login keychain.
    Its random password is in `state/signing.keychain-pass` (mode 600).
-3. After the first build signed with it, click **Always Allow** on both prompts, one
-   for the app and one for its helper. You do this once per Mac.
+3. If macOS asks for the item after the first build signed with it, click **Always
+   Allow**, once for the app and once for its helper.
 
 ## Share it with your other Macs (optional)
 
@@ -76,9 +78,21 @@ installed blacksand-t3 there. Adopting on one
 Mac doesn't update another Mac's keychain. `blacksand t3 signing status` shows the
 identity and its hash on each Mac.
 
-## The self-signed fallback
+## Without an Apple certificate
 
-`signing init` creates a self-signed certificate. It works, but Keychain asks again
-after every update. `blacksand t3 status` then says `(self-signed: Keychain prompts
-after each update)`. macOS isn't told to trust the certificate, because signing and
-Keychain only need it to be the same one each time.
+`signing init` creates a self-signed certificate. macOS isn't told to trust it, because
+signing and Keychain only need it to be the same one each time.
+
+The first install then makes a keychain just for the app's item,
+`~/.blacksand/t3/state/safe-storage.keychain-db`, and adds it to your keychain list. macOS
+checks only the certificate there, not the exact build, so updates don't ask. Its random
+password is beside it in `safe-storage.keychain-pass` (mode 600), and the app unlocks it at
+each start.
+
+- **What it protects.** Another app that asks for the item is refused. A program running as
+  you that reads that password can get the item through macOS's `security` command, so this
+  doesn't stop malware in your account. The login keychain asks you first.
+- **An install that already had the item** in the login keychain keeps it there, because it
+  encrypts your saved connections. `blacksand t3 status` then says `(self-signed: Keychain
+  prompts after each update)`. An Apple Development certificate stops those prompts.
+- **If you change certificates,** the next update stores the same item for the new one.

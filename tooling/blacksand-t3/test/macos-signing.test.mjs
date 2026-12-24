@@ -110,6 +110,78 @@ async function signingCommand(sub, { document = null, env = {}, vault = "Fixture
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+/**
+ * What an install does about the app's Keychain item, on a fake `security` that keeps
+ * keychains as { file: { secret, comment, trusted } }. `runs` are the certificates of
+ * successive installs.
+ */
+async function safeStorage(runs, { login = null, state = {} } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blacksand-safe-test-"));
+  for (const name of ["state", "shared"]) fs.mkdirSync(path.join(dir, name));
+  for (const name of ["db", "pass"]) fs.writeFileSync(path.join(dir, "state", `signing.keychain-${name}`), "fixture");
+  const safe = path.join(dir, "shared", "safe-storage.keychain-db"), items = state, asked = [];
+  let list = ["/login.keychain-db"], identity;
+  const perform = (args) => {
+    const keychain = args.at(-1), at = (flag) => args[args.indexOf(flag) + 1];
+    if (args[0] === "find-identity") return { status: 0, stdout: `1) ${identity.hash} "${identity.name}"\n` };
+    if (args[0] === "create-keychain") fs.writeFileSync(keychain, "keychain");
+    if (args[0] === "list-keychains" && args.includes("-s")) list = args.slice(args.indexOf("-s") + 1);
+    if (args[0] === "add-generic-password") items[keychain] = { secret: at("-w"), comment: at("-j"), trusted: args.filter((_, i) => args[i - 1] === "-T") };
+    if (args[0] === "delete-generic-password") delete items[keychain];
+    if (args[0] === "find-generic-password") {
+      const item = keychain === safe ? items[safe] : login;
+      return item ? { status: 0, stdout: args.includes("-w") ? item.secret + "\n" : `"icmt"<blob>="${item.comment}"` } : { status: 44, stdout: "" };
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const command = (cmd, args, options = {}) => {
+    asked.push([cmd, ...args]);
+    if (cmd !== "security") return { status: 0, stdout: "", stderr: "" };
+    return perform(args[0] === "-i" ? [...options.input.matchAll(/"([^"]*)"/g)].map(([, word]) => word) : args);
+  };
+  globalThis.__blacksandSigningFixture = { spawnSync: command, run: command, capture: () => list.map((name) => `    "${name}"`).join("\n"), log: () => {} };
+  const util = dataModule(`export * from ${JSON.stringify(new URL("../lib/util.mjs", import.meta.url).href)}; export const STATE=${JSON.stringify(path.join(dir, "state"))}; export const SHARED_STATE=${JSON.stringify(path.join(dir, "shared"))}; export const {run,capture,log}=globalThis.__blacksandSigningFixture;`);
+  const url = new URL("../lib/platform/macos.mjs", import.meta.url);
+  const source = fs.readFileSync(url, "utf8").replace('import * as childProcess from "node:child_process";', "const childProcess = globalThis.__blacksandSigningFixture;")
+    // The fake has no certificates to check a chain with.
+    .replace("&& chainsToApple(id)", "")
+    .replace(/from "(\.\.?\/[^"\n]+)"/g, (_, relative) => `from ${JSON.stringify(relative === "../util.mjs" ? util : new URL(relative, url).href)}`);
+  try {
+    const { default: platform } = await import(dataModule(source));
+    const seen = [];
+    for (identity of runs) {
+      platform.afterActivate();
+      seen.push(items[safe] ? { ...items[safe] } : null);
+    }
+    const passFile = path.join(dir, "shared", "safe-storage.keychain-pass");
+    const pass = fs.existsSync(passFile) ? { text: fs.readFileSync(passFile, "utf8"), mode: fs.statSync(passFile).mode & 0o777 } : null;
+    return { seen, safe, asked, pass, listed: list.filter((name) => name === safe).length };
+  } finally {
+    delete globalThis.__blacksandSigningFixture;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a self-signed first install keeps the app's Keychain item where updates can read it, and carries it to a new certificate", async () => {
+  const own = { name: "Blacksand T3 Local Signing", hash: "A".repeat(40) }, next = { ...own, hash: "B".repeat(40) };
+  const apple = { name: "Apple Development: someone (TEAM)", hash: "C".repeat(40) };
+  const kept = await safeStorage([own, own, next, apple]);
+  const [first, again, renewed, adopted] = kept.seen;
+  assert.match(first.secret, /^[A-Za-z0-9+/]{22}==$/, "a 128-bit secret, as Chromium makes");
+  assert.deepEqual(first.trusted.map((app) => path.basename(app)), ["T3 Code (blacksand).app", "security"]);
+  assert.deepEqual(again, first);
+  assert.equal(kept.asked.filter(([, command]) => command === "delete-generic-password").length, 2, "stored again only when the certificate changes");
+  assert.deepEqual([renewed.secret, renewed.comment, adopted.secret, adopted.comment], [first.secret, next.hash, first.secret, apple.hash]);
+  assert.equal(kept.listed, 1, "Chromium looks through the keychain list; it's there once");
+  assert.equal(kept.pass.mode, 0o600);
+  for (const args of kept.asked) assert.ok(args.every((arg) => !arg.includes(first.secret) && !arg.includes(kept.pass.text)), "no secret is ever an argument");
+
+  // What the login keychain's item encrypted needs that item; an Apple certificate needs none of this.
+  for (const other of [await safeStorage([own], { login: { secret: "x", comment: "" } }), await safeStorage([apple])]) {
+    assert.deepEqual([other.seen, other.pass, other.listed], [[null], null, 0]);
+  }
+});
+
 /** The p12 passphrases a run used: what openssl read from its environment and what `security -i` read from stdin. */
 const passphrasesOf = (calls) => ({
   openssl: calls.filter(([cmd, args]) => cmd === "/usr/bin/openssl" && args.some((arg) => /^env:/.test(arg))).map(([, , options]) => options.env.BLACKSAND_T3_P12_PASS),

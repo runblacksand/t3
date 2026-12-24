@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 
@@ -102,6 +103,23 @@ test("only update checks the user starts reach the network, and install preparat
   const updater = file("BlacksandUpdater.ts");
   assert.match(updater, /\n {2}prepareInstall: Effect\.void,\n/, "apply installs after quit; nothing to stage or fetch beforehand");
   assert.match(updater, /checkForUpdates: \(_manualInstall\?: boolean\) => check\(true\),/, "background checks read local state");
+});
+
+test("the app unlocks its own keychain before anything else runs, with the password on stdin only", () => {
+  const boot = file("boot-env.ts");
+  const block = boot.slice(boot.indexOf('  if (process.platform === "darwin"'), boot.indexOf("  // Electron's spellchecker"));
+  const run = (platform, type, files) => {
+    const calls = [];
+    const modules = {
+      "node:fs": { readFileSync: (name) => { if (!(name in files)) throw new Error("ENOENT"); return files[name]; } },
+      "node:child_process": { spawnSync: (command, args, options) => calls.push([command, [...args], options.input]) },
+    };
+    runInNewContext(stripTypeScriptTypes(block), { process: { platform, type, env: { T3CODE_HOME: "/home/t3" } }, nodePath: path, require: (name) => modules[name] });
+    return calls;
+  };
+  const files = { "/home/t3/state/safe-storage.keychain-pass": "word\n" };
+  assert.deepEqual(run("darwin", "browser", files), [["/usr/bin/security", ["-i"], 'unlock-keychain -p "word" "/home/t3/state/safe-storage.keychain-db"\n']]);
+  for (const none of [run("darwin", "browser", {}), run("darwin", undefined, files), run("linux", "browser", files)]) assert.deepEqual(none, []);
 });
 
 test("drift handoff worktrees start from freshly fetched origin/main and run that worktree's CLI", () => {
