@@ -51,7 +51,7 @@ Update failures classify strictly into five routing classes:
 | `wait` | Dependency or release younger than 24 h (`not_before` timestamp) | No (silent automatic retry after window) |
 | `retry` | Transient network, registry, or rate-limit failure | No (silent backoff; never cached as permanent failure) |
 | `owner` | Local machine issue (missing signing identity, clock skew, dirty/unverified clone, unisolated build) | No (local recovery action) |
-| `maintainer` | Security escalation (forbidden endpoint, tripwire egress, unfamiliar outbound host no broken rule explains, integrity substitution, unknown publish time, upstream tag rewrite) | Never (human maintainer investigation + hardware-signed PR) |
+| `maintainer` | Security escalation (forbidden endpoint, tripwire egress, unfamiliar outbound host no broken rule explains, integrity substitution, unknown publish time, upstream tag rewrite) | To investigate only, since 2026-12-24: the agent changes nothing without the maintainer's approval, and any fix lands by a signed PR |
 
 For `fix`-class drift, the updater writes a content-addressed drift capsule (`blacksand.drift/0.1`, id `dr_<26-char lowercase RFC 4648 base32>`) into owner-only shared state (`~/.blacksand/t3/state/drift/`) separating trusted `host` metadata from `tainted: true` `guest` evidence (upstream diffs, commit titles, compiler diagnostics) with byte caps (`L0: 0 B`, `L1: 2 KiB`, `L2: 8 KiB`, `L3: 64 KiB`). The optional, fail-open sidebar UI feature renders ready builds in theme green and `fix`-class holds in amber; clicking the amber button opens a confirmation popover that creates a new worktree off freshly fetched `origin/main` (the dev checkout's local `main` can lag; offline, it falls back to local `main` and the skill's `policyHead` ancestor check catches the stale base) and prefills a lean L0 prompt invoking `.agents/skills/t3-rule-drift/SKILL.md`.
 
@@ -87,6 +87,12 @@ handoff. The owner approved these changes:
   is a notice. Projects no build uses aren't installed or checked. A first install always has the
   signed baseline to land on, unless it holds malware, is revoked or fails its own build. This
   replaces the December 18 rule that every high advisory blocks.
+
+- **An agent may investigate a security hold (2026-12-24).** The app offers it next to the reason,
+  so the person deciding gets an explanation instead of "a maintainer must review". The agent reads
+  and reports. It edits, builds and approves nothing until the maintainer says so. This narrows
+  item 4 of the context again: investigating isn't fixing. The popover's sentence is built from fixed
+  wording and validated names, never from an advisory's or upstream's text.
 
 Unfamiliar hosts in comment-only lines, stories, testkits and benchmarks are rewritten to dead
 `.invalid` names before the scan, instead of by one rule for each URL.

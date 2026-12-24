@@ -1,0 +1,55 @@
+// One plain sentence or two about why a release is held, for the app's popover. Built only
+// from fixed wording and names that match the patterns below, so no text an advisory, a
+// package or upstream wrote can reach it.
+
+const PACKAGE = /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@(\d[0-9A-Za-z.+-]*)$/;
+const HOST = /^[a-z0-9](?:[a-z0-9.:-]*[a-z0-9])?$/;
+/** What the app accepts as a detail: printable ASCII, short (lib/files/BlacksandUpdater.ts has the same). */
+export const DETAIL = /^[\x20-\x7e]{1,400}$/;
+
+const named = (pkg) => {
+  const match = typeof pkg === "string" && pkg.length <= 100 ? PACKAGE.exec(pkg) : null;
+  return match ? `${match[1]} ${match[2]}` : "A package";
+};
+const more = (count, one, many) => (count > 0 ? ` ${count} more ${count === 1 ? one : many}.` : "");
+const checked = (text) => (DETAIL.test(text) ? text : null);
+const RANK = ["REVOKED", "MALWARE", "CRITICAL", "HIGH"];
+
+/**
+ * Why dependencies hold a release. `stops`: [{ pkg, severity }]. `inApp(pkg)`: whether the app
+ * uses it, rather than only the build. `compared`: the installed build was checked for the
+ * same flaws, so a high or critical one here is new to it.
+ */
+export function explainDependencies(stops, { inApp = () => null, compared = false } = {}) {
+  if (!stops?.length) return null;
+  const rank = ({ severity }) => (RANK.includes(severity) ? RANK.indexOf(severity) : RANK.length);
+  const [first] = [...stops].sort((a, b) => rank(a) - rank(b));
+  const what = {
+    REVOKED: "was blocked by this project's maintainer.",
+    MALWARE: "is reported as malware.",
+    CRITICAL: "has a known flaw that could compromise your computer.",
+    HIGH: "has a known flaw that could compromise your computer.",
+  }[first.severity] ?? "has a reported flaw nobody has rated, so it's treated as dangerous.";
+  const used = inApp(first.pkg);
+  const where = used === null ? "" : used ? " It's part of the app." : " It's only used while building the app.";
+  const flaw = first.severity === "HIGH" || first.severity === "CRITICAL";
+  const fix = flaw ? " No compatible fix was found." : "";
+  const others = new Set(stops.map(({ pkg }) => pkg)).size - 1;
+  return checked(named(first.pkg) + " " + what + where + fix + (flaw && compared ? " The version you're running doesn't have it." : "") +
+    more(others, "package is flagged", "packages are flagged"));
+}
+
+export function explainHosts(hosts) {
+  if (!hosts?.length) return null;
+  const host = String(hosts[0].host ?? "");
+  const name = host.length <= 100 && HOST.test(host) ? host : "an address";
+  return checked(`The new release mentions ${name}, which isn't on the reviewed list of addresses.` + more(hosts.length - 1, "address is new too", "addresses are new too"));
+}
+
+/** `gate`: a failed dependencyAgeGate result. */
+export function explainGate({ substituted = [], unknown = [], advisories = [] }) {
+  if (substituted.length) return checked(`${named(substituted[0].pkg)} doesn't match the contents recorded for that version.` + more(substituted.length - 1, "package doesn't match", "packages don't match"));
+  if (unknown.length) return checked(`npm doesn't say when ${named(unknown[0]).replace(/^A /, "a ")} was published.` + more(unknown.length - 1, "package has no date", "packages have no date"));
+  if (advisories.length) return checked(`${named(advisories[0].pkg)} comes from a different publisher or repository than the version you have.` + more(advisories.length - 1, "package changed too", "packages changed too"));
+  return null;
+}

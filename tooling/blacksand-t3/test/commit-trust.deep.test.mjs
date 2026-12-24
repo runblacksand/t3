@@ -4,6 +4,7 @@
 // a key listed in its first parent's .allowed_signers, with a single genesis root
 // across the entire DAG. Side-branch PR commits merged via a maintainer-signed
 // --no-ff merge commit may be signed with a day-to-day key not in .allowed_signers.
+import { explainHosts } from "../lib/explain.mjs";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import vm from "node:vm";
@@ -35,7 +36,7 @@ async function updateBody({ verdict, scheduled, buildFailure, repair = false, ro
   const seen = { build: 0, install: 0, verdicts: [], failures: [], events: [], process: { exitCode: 0 } };
   const quiet = () => {};
   const context = vm.createContext({
-    fetchUpstream: async () => {}, progress: quiet, CURRENT: "", LAST_FAILURE: "", RECEIPT: "", readJson: () => repair ? { ...chosen, installedAt: "yesterday", blacksand: "b".repeat(40) } : {},
+    fetchUpstream: async () => {}, progress: quiet, explainHosts, CURRENT: "", LAST_FAILURE: "", RECEIPT: "", readJson: () => repair ? { ...chosen, installedAt: "yesterday", blacksand: "b".repeat(40) } : {},
     monitorInstalled: () => repair && new Set(["demo@1.0.0"]), installedRepair: () => repair, stagedProblem: quiet, chooseTarget: async () => ({ ...chosen, held: [], lockText: null, isFloorFallback: false }), versionOf: () => "v", blacksandDigest: () => "b".repeat(40),
     policyDigest: () => "d".repeat(64),
     expectedBuild: () => null, isExpectedBuild: () => true, readPending: () => ({ ...chosen, blacksand: "b".repeat(40), policyDigest: "d".repeat(64) }),
@@ -199,7 +200,7 @@ async function updateWithPin(file) {
     readLedger: () => ({ version: 1, channels: {} }), checkLedgerCandidate: () => ({ ok: true }), recordObservedTag: quiet, LEDGER: "", RECEIPT: "",
     baselineLockfileFor: async () => null, checkFloatingDependencies: async () => ({ ok: true, lockText: null, clockChecked: true }),
     isReleaseTag: () => true, compareRefs: () => 0, repoHeadCommit: () => "c".repeat(40), installConfig: null,
-    fetchUpstream: async () => {}, progress: quiet, CURRENT: "", LAST_FAILURE: "", readJson: () => ({}), versionOf: () => "v", blacksandDigest: () => "signed",
+    fetchUpstream: async () => {}, progress: quiet, explainHosts, CURRENT: "", LAST_FAILURE: "", readJson: () => ({}), versionOf: () => "v", blacksandDigest: () => "signed",
     policyDigest: () => "d".repeat(64), saveSelection: quiet, readSelection: () => null, safeStem: (s) => s,
     readActivationReceipt: () => null, verifyActivationReceipt: () => ({ ok: false, message: "no receipt" }),
     expectedBuild: () => null, isExpectedBuild: () => true, readPending: () => null, platform: { isRunning: () => false, notify: quiet },

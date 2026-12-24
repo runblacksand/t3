@@ -188,6 +188,31 @@ export function parseLockfile(text) {
   return lock;
 }
 
+/** Whether the desktop app, its server or web UI uses `pkg` at run time, by the lockfile, rather than only building with it. */
+export function usedByApp(lock, pkg) {
+  const importers = new Map([...lock.importers].map(([key, named]) => [key.slice(key.indexOf("/") + 1), named]));
+  const projects = ["apps/desktop", "apps/server", "apps/web"], visited = new Set(), stack = [];
+  while (projects.length) {
+    const where = projects.pop();
+    if (visited.has(where) || !importers.has(where)) continue;
+    visited.add(where);
+    for (const [field, target] of importers.get(where)) {
+      if (field.startsWith("devDependencies ")) continue;
+      if (target) stack.push(target);
+      else projects.push(...lock.links.filter(({ importer, name }) => importer === where && name === field.slice(field.indexOf(" ") + 1)).map((link) => link.target));
+    }
+  }
+  const seen = new Set();
+  while (stack.length) {
+    const key = stack.pop();
+    if (seen.has(key)) continue;
+    if (withoutPeers(key) === pkg) return true;
+    seen.add(key);
+    stack.push(...(lock.deps.get(key) ?? []));
+  }
+  return false;
+}
+
 /**
  * Packages (name@version) reachable from the importers, not entering any
  * snapshot `cut(pkg)` says to stop at (e.g. one a security override replaces).
