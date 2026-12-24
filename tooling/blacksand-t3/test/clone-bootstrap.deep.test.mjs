@@ -1,4 +1,4 @@
-// node --test test/: the new-install anchor in docs/install/clone.md, run as
+// node --test test/: the two optional checks in docs/install/clone.md. The strict one, run as
 // written (the block between its bootstrap markers), clone included, with
 // nothing but git, ssh-keygen and sh. It writes files only once the fetched
 // tip and the published checkpoint each have exactly the published root, the
@@ -198,4 +198,30 @@ test("git and ssh-keygen are named by absolute path, and an empty published sign
   const run = w.anchor({ BLACKSAND_SIGNERS: empty });
   assert.notEqual(run.status, 0);
   assert.deepEqual(run.files, []);
+});
+
+test("the short check prints the signing key and passes only for a commit that key signed", () => {
+  const text = fs.readFileSync(DOC, "utf8");
+  const block = /<!-- signer-check:begin -->\n```sh\n([\s\S]*?)```\n<!-- signer-check:end -->/.exec(text);
+  assert.ok(block, "clone.md has its signer check");
+  const w = world();
+  const fingerprint = (key) => /SHA256:\S+/.exec(spawnSync("ssh-keygen", ["-lf", `${key.file}.pub`], { encoding: "utf8" }).stdout)[0];
+  const check = (cwd) => {
+    const ran = spawnSync("sh", ["-c", block[1]], { cwd, encoding: "utf8", env: ENV });
+    return { status: ran.status, out: `${ran.stdout}${ran.stderr}` };
+  };
+  const clone = path.join(w.dir, "short");
+  git(w.dir, ["clone", "-q", w.origin, clone]);
+  const good = check(clone);
+  assert.equal(good.status, 0, good.out);
+  assert.match(good.out, /Good "git" signature for blacksand-maintainer/);
+  assert.equal(good.out.split(fingerprint(w.maintainer)).length - 1, 2, "listed, and what signed it");
+  // Signed by someone else, or by nobody, under the genuine list: refused. Under a list with their key: their fingerprint shows.
+  w.commit(w.stranger, { "README.md": "x\n" }, "not the maintainer", clone);
+  assert.notEqual(check(clone).status, 0);
+  w.commit(null, { "README.md": "y\n" }, "unsigned", clone);
+  assert.notEqual(check(clone).status, 0);
+  w.commit(w.stranger, { ".allowed_signers": `blacksand-maintainer namespaces="git" ${w.stranger.pub}\n` }, "swapped list", clone);
+  const swapped = check(clone);
+  assert.ok(swapped.out.includes(fingerprint(w.stranger)) && !swapped.out.includes(fingerprint(w.maintainer)), "the comparison catches it");
 });

@@ -72,13 +72,12 @@ bot or contributor key is listed. Whoever holds that key can sign anything here,
 change to `.allowed_signers`, so a compromise of it is a compromise of what machines run
 ([keys and incidents](tooling/blacksand-t3/docs/security/keys-and-incidents.md)).
 
-Installing needs an anchor published independently of GitHub: this repository's root SHA,
-its `.allowed_signers` file and the key's fingerprint, and a known-good checkpoint. The
-repository never names its own root: a commit can't hold its own SHA, so every check that needs
-it (`--root`) takes it from that anchor or your own records. **No anchor is published for this repository yet.** Until one is,
-don't install from it or rely on its self-update. With one, check a new clone against it with
-your system's `git` and `ssh-keygen` before you run anything from it, as
-[cloning](tooling/blacksand-t3/docs/install/clone.md#put-it-at-the-commit-you-trust) shows.
+A machine checks those signatures itself, starting from its own first clone, so after the
+first install a commit the key didn't sign is refused whatever GitHub serves. The first clone
+trusts GitHub. To check it too, compare the signing key's fingerprint with a copy from
+somewhere other than this repository
+([cloning](tooling/blacksand-t3/docs/install/clone.md#optional-check-who-signed-it)):
+`SHA256:bhuFlUFnB8tiLTFqYDDTnrE1U1Dlm+CuQ0H8tP7P+EY`.
 `ssh-keygen` checks SSH signatures offline. Blacksand uses neither Sigstore nor X.509.
 
 ## Supported versions

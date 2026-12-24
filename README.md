@@ -18,11 +18,10 @@ run in separate macOS accounts on an always-on host, reached from the desktop ap
   `.allowed_signers` lists. That's one key, the maintainer's 1Password SSH key, which is
   also the GitHub account's signing key. Machines check it locally with `ssh-keygen`, so a
   push that key didn't sign is refused even when GitHub accepts it.
-- **A root that needs an anchor outside GitHub.** Installing needs an anchor published independently of
-  GitHub: the first commit's SHA, its `.allowed_signers` file and a known-good checkpoint.
-  The repository never names its own root (a commit can't hold its own SHA), so every check
-  that needs it takes it from that anchor or your own records. **No anchor is published for this repository yet.** Until one
-  is, this is source to read and build from, not something to install or update from.
+- **Your first clone trusts GitHub, and later updates don't have to.** After the first install,
+  a machine takes only commits the maintainer's key signed, so taking over the GitHub account
+  isn't enough to get other code onto it. To check the first clone too, compare the signing
+  key's fingerprint ([how](tooling/blacksand-t3/docs/install/clone.md#optional-check-who-signed-it)).
 - **Anonymous updates.** Self-update fetches exactly `https://github.com/runblacksand/t3.git`
   over HTTPS, with no login, token or GitHub CLI, and verifies what it fetched before it
   moves ([self-update](tooling/blacksand-t3/docs/updates/self-update.md)).
@@ -32,25 +31,21 @@ run in separate macOS accounts on an always-on host, reached from the desktop ap
 
 ## Install
 
-You need Node.js 26 (not a later major) and git. Run it as your own user: it refuses root.
+Check the [prerequisites](tooling/blacksand-t3/docs/getting-started/prerequisites.md): on a
+Mac, that includes Homebrew and the 1Password app. Then, as your own user, not root:
 
-1. Clone with the block in the
-   [cloning guide](tooling/blacksand-t3/docs/install/clone.md#put-it-at-the-commit-you-trust).
-   It fetches the repository without checking out files, checks the first commit, its keys
-   and the checkpoint against an independently published anchor with your system's `git` and
-   `ssh-keygen`, and only then checks out the checkpoint. **No anchor is published for this repository yet.** Wait for one
-   before you install.
-2. Check the history from the anchored root, in the clone:
+```sh
+git clone https://github.com/runblacksand/t3.git blacksand-t3
+cd blacksand-t3
+tooling/blacksand-t3/install.sh
+```
 
-   ```sh
-   cd blacksand
-   node scripts/verify-history.ts --root <root SHA from the anchor> --no-pin-check
-   ```
-
-3. Install: `tooling/blacksand-t3/install.sh` ([desktop](tooling/blacksand-t3/docs/install/desktop.md),
-   [always-on host](tooling/blacksand-t3/docs/install/host.md)). Where something else owns the
-   hourly update job, such as a machine's own configuration, use
-   `tooling/blacksand-t3/install.sh --no-schedule`.
+The installer checks the clone's signed history, builds T3 Code on your machine, checks the
+result and installs it. The first build takes a few minutes. See
+[desktop](tooling/blacksand-t3/docs/install/desktop.md) for what it does, or
+[always-on host](tooling/blacksand-t3/docs/install/host.md) for a Mac your agents run on.
+Where something else owns the hourly update job, such as a machine's own configuration, use
+`tooling/blacksand-t3/install.sh --no-schedule`.
 
 The docs write T3's commands as `blacksand t3 <command>`. From a clone, run them as
 `./blacksand t3 <command>` (the launcher at the repository's root); after an install, the
