@@ -12,7 +12,7 @@ tooling/blacksand-t3/install.sh
 
 Run it as yourself, not with sudo. It refuses to run as root, and it asks for your
 password when it needs it. It's safe to rerun. Run it in a terminal at the machine,
-not over SSH. On macOS, trusting a self-signed certificate asks for your password in a dialog,
+not over SSH. On macOS, Keychain asks before it exports an Apple Development certificate,
 and 1Password asks for approval if you share the certificate through it. With a standby lane on a Mac, use
 `tooling/blacksand-t3/install.sh --role both` ([standby](standby.md)).
 

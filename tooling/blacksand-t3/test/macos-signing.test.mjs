@@ -150,6 +150,7 @@ test("without a vault the certificate stays on this Mac and 1Password is never c
   const result = await signingCommand("init", { vault: null, ready: false });
   assert.equal(result.error, undefined);
   assert.equal(passphrasesOf(result.calls).imports.length, 1, "installed here");
+  assert.ok(!JSON.stringify(result.calls).includes("add-trusted-cert"), "macOS is never told to trust it");
   assert.ok(result.calls.every(([cmd]) => cmd !== "op"));
   const again = await signingCommand("init", { vault: null });
   assert.match(again.error?.message ?? "", /already signs with Blacksand T3 Local Signing/);

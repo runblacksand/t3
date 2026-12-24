@@ -139,7 +139,7 @@ function signingIdentity() {
   const pass = fs.readFileSync(SIGNING_KEYCHAIN_PASS, "utf8").trim();
   securityWithPassword(["unlock-keychain", "-p", pass, SIGNING_KEYCHAIN], pass, { check: false });
   const apple = listIdentities(SIGNING_KEYCHAIN, { validOnly: false }).find((id) => APPLE_IDENTITY.test(id.name) && chainsToApple(id));
-  return apple ?? listIdentities(SIGNING_KEYCHAIN).find((id) => id.name === SIGNING_CN) ?? null;
+  return apple ?? listIdentities(SIGNING_KEYCHAIN, { validOnly: false }).find((id) => id.name === SIGNING_CN) ?? null;
 }
 
 function sign(appPath) {
@@ -172,7 +172,6 @@ function requireOp() {
 }
 
 const openssl = (args, opts = {}) => run("/usr/bin/openssl", args, { stdio: "ignore", ...opts });
-const isSelfSigned = (certPem) => subjectOf(certPem) === issuerOf(certPem);
 
 /** Writes a signing bundle: the p12 and its passphrase, as one file for 1Password. */
 function writeBundle(file, p12, passphrase) {
@@ -217,7 +216,10 @@ function storeBundle(file, exists, vaultArgs) {
   else run("op", ["document", "create", file, "--title", OP_ITEM, "--file-name", BUNDLE_FILE, ...vaultArgs]);
 }
 
-/** Imports a p12 into the dedicated keychain; trusts it for code signing if self-signed. */
+/**
+ * Imports a p12 into the dedicated keychain. A self-signed one is never made trusted: codesign
+ * and the Keychain need only the same certificate each time, not one macOS trusts.
+ */
 function installIdentity(p12, passphrase) {
   if (!fs.existsSync(SIGNING_KEYCHAIN)) {
     const pass = crypto.randomBytes(24).toString("base64url");
@@ -230,12 +232,6 @@ function installIdentity(p12, passphrase) {
   securityWithPassword(["unlock-keychain", "-p", pass, SIGNING_KEYCHAIN], pass);
   securityWithPassword(["import", p12, "-k", SIGNING_KEYCHAIN, "-P", passphrase, "-T", "/usr/bin/codesign"], passphrase);
   securityWithPassword(["set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", pass, SIGNING_KEYCHAIN], pass, { check: false });
-  const certPem = path.join(path.dirname(p12), "cert.pem");
-  openssl(["pkcs12", "-in", p12, "-clcerts", "-nokeys", "-passin", `env:${PASS_ENV}`, "-out", certPem], withPass(passphrase));
-  if (isSelfSigned(certPem)) {
-    log("trusting the self-signed certificate for code signing (macOS will ask for your password once)");
-    run("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "codeSign", "-k", SIGNING_KEYCHAIN, certPem]);
-  }
   const identity = signingIdentity();
   if (!identity) throw new Error("certificate imported but codesign still sees no valid identity");
   log(`signing identity ready: ${identity.name} (${identity.hash.slice(0, 10)})`);

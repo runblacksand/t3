@@ -80,7 +80,5 @@ identity and its hash on each Mac.
 
 `signing init` creates a self-signed certificate. It works, but Keychain asks again
 after every update. `blacksand t3 status` then says `(self-signed: Keychain prompts
-after each update)`. Trusting that certificate asks for your password in a dialog.
-So run `signing init` in Terminal at the Mac, and do the same for `install.sh`,
-which may run it. Over SSH, it fails with "The authorization was denied since no
-user interaction was possible".
+after each update)`. macOS isn't told to trust the certificate, because signing and
+Keychain only need it to be the same one each time.
