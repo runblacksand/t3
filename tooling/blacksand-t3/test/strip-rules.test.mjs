@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { checkSourceHosts, isReservedHost } from "../lib/build.mjs";
 import { featureIndex } from "../lib/features.mjs";
@@ -165,7 +166,8 @@ test("unfamiliar hosts in comments and unshipped files are made dead, and the ho
   write("packages/client-runtime/stories/Any.story.ts", 'const lan = "http://192.168.1.62:3773";\nconst v6 = "http://[fd00::1]:80/x";\nconst t = `https://${id}.other.dev/y`;\n');
   write("packages/client-runtime/testkit/story/Help.ts", '"https://git.other.dev/pull/1"');
   write("apps/server/benchmarks/Wire.ts", '"https://bench.ts.net/"');
-  assert.equal(defuse().length, 7);
+  write("apps/server/src/provider/testFixtures/wire.json", '{"url":"https://files.other.dev/a"}');
+  assert.equal(defuse().length, 8);
   assert.equal(read("packages/shared/src/rtf.ts"), "// https://www.unicode.org.invalid/symbol.txt\n * see https://spec.dev.invalid/a and https://github.com/b\nconst a = 1;\n");
   assert.equal(read("packages/client-runtime/stories/Any.story.ts"), 'const lan = "http://192.168.1.62.invalid:3773";\nconst v6 = "http://defused.invalid/x";\nconst t = `https://${id}.other.dev.invalid/y`;\n');
   assert.deepEqual(checkSourceHosts(root, known), ["github.com"]);
@@ -340,6 +342,18 @@ test("the favicon rule removes only the reviewed Google request", () => {
   drifts(id, request.replace("t2.", "t3."));
 });
 
+test("the mobile app's store lookup and Bitbucket's example address name no live host", () => {
+  const lookup = "    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}`,\n";
+  assert.match(applies("client/no-app-store-lookup", lookup), /`https:\/\/app-store-lookup\.invalid\/lookup\?bundleId=/);
+  drifts("client/no-app-store-lookup", lookup.replace("itunes.", "store."));
+  const rule = byId.get("source-control/bitbucket-placeholder");
+  const file = "packages/source-control-bitbucket-data-center/src/shared/definition.ts";
+  const run = (text) => apply(rule.id, text, { ...rule, file }).out;
+  assert.equal(run('{ placeholder: "https://bitbucket.example.com" }'), '{ placeholder: "https://bitbucket.example" }');
+  const call = 'fetch("https://bitbucket.example.com/x")';
+  assert.equal(run(call), call, "anything else is left for the host scan");
+});
+
 test("telemetry is locked off where every sender asks, with no ingest host left", () => {
   const tier = "  if (input.deniedByPolicy !== undefined) {\n    return locked(";
   assert.match(applies("shared/telemetry-tier-off", tier), /^ {2}if \(true as boolean\) return locked\("off", "T3 Code \(blacksand\)"\);\n {2}if \(input\.deniedByPolicy/);
@@ -361,6 +375,17 @@ test("the handoff adapter requires the reviewed migration, exact pin and reviewe
   assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.1.9",', failures: [] });
   assert.equal(apply(pin.id, line + line, pin).failures.length, 1);
   assert.equal(apply(adapter.id, "unreviewed", adapter).failures.length, 1);
+  // Upstream's file at 283517ff. Imports may move; the reviewed code and the tar import may not.
+  const reviewed = gunzipSync(fs.readFileSync(new URL("./fixtures/upstream-HandoffScratch-283517ff.ts.gz", import.meta.url)), { maxOutputLength: 1 << 20 }).toString();
+  const { out, failures } = apply(adapter.id, reviewed, adapter);
+  assert.deepEqual(failures, []);
+  assert.match(out, /Tar\.extract\(\{\n {6}input: archive,[\s\S]*codecs: \[\],[\s\S]*catch: \(\) => invalid,/);
+  assert.doesNotMatch(out, /extractor|zstd|brotli/);
+  assert.deepEqual(apply(adapter.id, reviewed.replace("@t3tools/contracts/peerLink", "@t3tools/contracts"), adapter).failures, []);
+  for (const [from, to] of [["strict: true", "strict: false"], ["0o7000", "0o4000"], ["keep: true,", ""], ['from "tar"', 'from "tar-fork"'], ["const fs = yield*", "import(\"x\"); const fs = yield*"]]) {
+    assert.ok(reviewed.includes(from), from);
+    assert.equal(apply(adapter.id, reviewed.replace(from, to), adapter).failures.length, 1, to);
+  }
 });
 
 test("the lazy CLI retains trace suppression and drops the hidden worker, failing on partial drift", () => {

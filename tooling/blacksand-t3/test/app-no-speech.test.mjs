@@ -28,7 +28,7 @@ const tree = (files) => {
 
 test("every speech rule is strict and stays on the server/packager boundary", () => {
   const index = featureIndex(rules);
-  assert.equal(speech.length, 10, speech.map((rule) => rule.id).join(", "));
+  assert.equal(speech.length, 9, speech.map((rule) => rule.id).join(", "));
   for (const rule of speech) assert.equal(index.get(rule.id), undefined, `${rule.id} must be strict`);
   assert.ok(byId.get("speech/no-worker-main").edits.every((edit) => edit.replace === ""), "deletes, never rewrites");
 });

@@ -6,7 +6,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { findProjectByPath, inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 import { GitBranchIcon, RefreshCwIcon, ShieldAlertIcon, WrenchIcon } from "lucide-react";
 import { useRef, useState } from "react";

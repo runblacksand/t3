@@ -307,6 +307,21 @@ export const makeRules = ({ updater, build }) => [
     ],
   },
   {
+    id: "client/no-app-store-lookup",
+    why: "Asks Apple for the mobile app's newest version; no build here includes the mobile app",
+    file: "packages/client-runtime/src/appStore.ts",
+    edits: [{ find: "`https://itunes.apple.com/lookup?bundleId=", replace: "`https://app-store-lookup.invalid/lookup?bundleId=" }],
+  },
+  {
+    id: "source-control/bitbucket-placeholder",
+    why: "Settings' example address, on a reserved name; the host scan stops any other form",
+    kind: "rewrite",
+    roots: ["packages"],
+    include: /\/packages\/source-control-bitbucket-data-center\/src\/shared\/definition\.ts$/,
+    find: /(?<=placeholder: "https:\/\/bitbucket)\.example\.com(?=")/,
+    replace: ".example",
+  },
+  {
     id: "server/model-manifest-bundled-only",
     why: "Fetches model-manifest.json from raw.githubusercontent.com/pingdotgg; each rebuild ships the bundled copy",
     file: "apps/server/src/server.ts",
@@ -617,7 +632,7 @@ export const makeRules = ({ updater, build }) => [
         find: 'import * as NpmRelease from "./cloud/npmRelease.ts";\n',
         replace:
           'import * as NpmRelease from "./cloud/npmRelease.ts";\n' +
-          'import { ServerNpmReleaseError as BlacksandNpmReleaseError } from "@t3tools/contracts";\n',
+          'import { ServerNpmReleaseError as BlacksandNpmReleaseError } from "@t3tools/contracts/server";\n',
       },
       {
         find: ").pipe(Layer.provide(NpmRelease.layer));\n",
@@ -1277,8 +1292,10 @@ export const makeRules = ({ updater, build }) => [
       file: "apps/server/src/peer/handoff/HandoffScratch.ts",
       kind: "transform",
       transform(source, { file }) {
-        if (createHash("sha256").update(source).digest("hex") !==
-            "befc99b6fc2b6bd4521444deea62da423b8afc3134b952eead117629690bda3e") {
+        // Everything below the imports was reviewed, and tar must be the one import by that name.
+        const body = source.slice(source.lastIndexOf("\nimport ")).replace(/^\nimport [^;]*;\n/, "");
+        if (source.split('\nimport * as Tar from "tar";\n').length !== 2 || createHash("sha256").update(body).digest("hex") !==
+            "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2") {
           throw new RuleDrift("Unreviewed tar handoff implementation", { file });
         }
         return source
@@ -1715,24 +1732,13 @@ export const makeRules = ({ updater, build }) => [
     },
   },
   {
-    id: "speech/no-server-export",
-    why: "Re-export BlacksandServerEnvironmentHttpApi from @t3tools/contracts",
-    file: "packages/contracts/src/index.ts",
-    edits: [
-      {
-        find: 'export * from "./environmentHttp.ts";\n',
-        replace: 'export * from "./environmentHttp.ts";\n',
-      },
-    ],
-  },
-  {
     id: "speech/no-server",
     why: "Remove voice routes, audio streams, native speech models and cloud speech from the server bundle",
     file: "apps/server/src/server.ts",
     edits: [
       {
-        find: 'import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";\n',
-        replace: 'import { BlacksandServerEnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";\n',
+        find: 'import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";\n',
+        replace: 'import { BlacksandServerEnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";\n',
       },
       {
         find: /^(?:import [^\n]+ from "\.\/speech\/[^"]+";\n)+/m,

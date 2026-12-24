@@ -505,8 +505,8 @@ export function findHostSites(root, dirs) {
   return sites;
 }
 
-/** Folders upstream keeps beside shipped source for stories, their helpers and benchmarks. */
-const UNSHIPPED = /(?:^|\/)(?:stories|testkit|benchmarks)\//;
+/** Folders upstream keeps beside shipped source for stories, test data and benchmarks. */
+const UNSHIPPED = /(?:^|\/)(?:stories|testkit|testFixtures|benchmarks)\//;
 
 /**
  * Points unfamiliar hosts in text that isn't code the app runs (comment-only lines, and
