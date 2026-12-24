@@ -471,7 +471,7 @@ test("floating selection shares the soaked list and verdict digest, retries on f
   assert.deepEqual([observed, checks], [[], []]);
 });
 
-test("one week away gives one review of the newest six-hour nightly, then one verified restart", async () => {
+test("one week away gives one review of the newest six-hour nightly, and the newest passing one meanwhile", async () => {
   const days = Array.from({ length: 8 }, (_, i) => ({
     ref: `v0.1.17-nightly.2026121${i}.62${10 + i}`, sha: String(i).repeat(40),
   }));
@@ -528,24 +528,30 @@ test("one week away gives one review of the newest six-hour nightly, then one ve
   const rebuild = { ...pending, ...current, stagedAt: "today" };
   assert.equal(pollOffer({ current, target: expired, pending: rebuild, rules: previous }), null);
   await ctx.update({ channel: "nightly", force: true });
-  assert.deepEqual(checks, [sixth.ref, seventh.ref]);
-  assert.deepEqual(builds, [], "force must not rebuild the installed release while held");
+  assert.deepEqual(checks, [sixth.ref, seventh.ref, sixth.ref]);
+  assert.deepEqual(builds, [sixth.sha], "the newest that passes, never the older staged one");
   assert.equal(reviews.length, 1);
   assert.equal(reviews[0].toSha, seventh.sha);
-  assert.equal(reviews[0].fallbackVersion, null);
+  assert.ok(reviews[0].fallbackVersion, "the review says a newer build is on its way");
   assert.deepEqual([...capsules[0].host.brokenRuleIds], ruleIds);
   const held = await offline();
   assert.equal(held.held.length, 1);
-  assert.equal(pollOffer({ current, target: held, pending, rules: previous }), null);
-  await assert.rejects(ctx.applyPending(), /no longer the selected release/);
+  assert.equal(held.held[0].sha, seventh.sha, "the review stays open");
+  assert.deepEqual({ ...pollOffer({ current, target: held, pending, rules: previous }) }, { ref: sixth.ref, sha: sixth.sha, staged: true, from: "target" });
+  const staged = pending;
+  pending = { ...clean, channel: "nightly", blacksand: previous };
+  await assert.rejects(ctx.applyPending(), /no longer the selected release/, "only the selected one installs");
   assert.deepEqual(installs, []);
+  pending = staged;
+  await ctx.applyPending();
+  assert.deepEqual(installs, [sixth.sha]);
   blocked = false;
   await ctx.update({ channel: "nightly", "expect-sha": seventh.sha });
-  assert.deepEqual(builds, [seventh.sha]);
+  assert.deepEqual(builds, [sixth.sha, seventh.sha]);
   assert.equal(pollOffer({ current, target: await offline(), pending, rules: previous }).staged, true);
   await ctx.applyPending({ sha: seventh.sha, blacksand: previous });
-  assert.deepEqual(installs, [seventh.sha]);
-  assert.deepEqual(checks, [sixth.ref, seventh.ref, seventh.ref]);
+  assert.deepEqual(installs, [sixth.sha, seventh.sha]);
+  assert.deepEqual(checks, [sixth.ref, seventh.ref, sixth.ref, seventh.ref]);
 
   // A later gate can still veto an otherwise clean source check.
   ctx.recordFailure = noop;
@@ -555,5 +561,15 @@ test("one week away gives one review of the newest six-hour nightly, then one ve
   await ctx.update({ channel: "nightly", force: true, json: true });
   assert.equal((await offline()).held[0].reasonClass, "forbidden_endpoint");
   await assert.rejects(ctx.applyPending(), /no longer the selected release/);
-  assert.equal(installs.length, 1);
+  assert.equal(installs.length, 2);
+
+  // With every newer release held, the installed build stays, and nothing at or before it is tried.
+  ctx.runCheck = (tag) => { checks.push(tag); return { ok: false, needs: "fix", reasonClass: "strict_rule_drift", ruleIds, message: "moved" }; };
+  checks.length = 0;
+  const [, , , third, fourth] = days;
+  const stuck = await ctx.chooseTarget({}, fourth, options);
+  assert.equal(stuck.sha, fourth.sha);
+  assert.deepEqual(checks, [seventh.ref, sixth.ref, clean.ref]);
+  assert.equal(stuck.held.length, 3);
+  assert.ok(!stuck.held.some(({ sha }) => sha === third.sha));
 });

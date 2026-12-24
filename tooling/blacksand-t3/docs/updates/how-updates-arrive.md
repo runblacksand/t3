@@ -15,11 +15,13 @@ check targets the newest canonical tag at least six hours old, subject to the
 signed floor. A pinned channel uses its exact signed release.
 
 If you skip a week, the updater checks the newest eligible source tree against
-all rules and compares dependencies with your installed build. It skips
-intermediate releases. A clean target goes straight to verification. If the
-target is blocked, you keep your running build and get one review covering
-the problems still present. Issues already fixed upstream need no action.
-An earlier staged build stays on disk and cannot take the target's place.
+all rules and compares dependencies with your installed build. A clean target
+goes straight to verification. If the target is blocked, you get one review
+covering the problems still present there, and the updater looks back through
+the four nightlies before it for the newest one that passes every check. If
+that's newer than your running build, it installs meanwhile. Otherwise your
+build stays. Issues already fixed upstream need no action. Any other staged
+build stays on disk and cannot take the selected one's place.
 First installs retain their recovery path to the signed floor.
 
 The sidebar shows an amber warning until you choose **Acknowledge**. The small
