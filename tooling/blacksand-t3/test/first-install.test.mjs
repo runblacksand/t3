@@ -4,8 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as vm from "node:vm";
 
-import { lockIdentities } from "../lib/gates.mjs";
+import { dependencyAgeGate, lockIdentities, validateInventory } from "../lib/gates.mjs";
 import { parseLockfile } from "../lib/lockfile.mjs";
 import { carriedFindings } from "../lib/protection.mjs";
 import { planRepairs } from "../lib/repairs.mjs";
@@ -69,4 +70,24 @@ test("an unfixable high advisory outside the build blocks nobody, and one in the
   await assert.rejects(planRepairs(lock(), malware, { meta, known: carriedFindings(lockIdentities(lock()), malware) }), { reasonClass: "dependency_risk" });
   const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
   assert.match(cli, /const known = firstBaseline \? carriedFindings\(lockIdentities\(lockText\), index\) : alreadyInstalled\(current, index\);/);
+});
+
+test("a package the installed build was already checked with isn't new because only a left-out project used it", async () => {
+  const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
+  const source = cli.slice(cli.indexOf("async function baselineLockfileFor("), cli.indexOf("/** Runs the dependency age and integrity gate"));
+  const text = lock(), rows = [["docs-only@1.0.0", bytes], ["repaired@2.0.0", bytes]];
+  const baselineFor = vm.runInNewContext(`${source}\nbaselineLockfileFor`, {
+    readVerifiedLock: () => text, LOCKS_DIR: "", lockIdentities, validateInventory, readUpstreamLockfile: assert.fail, Map,
+  });
+  const installed = await baselineFor({ sha: "a".repeat(40), inventory: rows }, null);
+  assert.deepEqual([...installed.packages.keys()].sort(), ["docs-only@1.0.0", "new-project@1.0.0", "repaired@2.0.0", "shared-dep@1.0.0", "tool@1.0.0"]);
+  assert.equal((await baselineFor({ sha: "a".repeat(40) }, null)).packages, undefined, "an older install has only its lockfile");
+
+  // docs-only moves into the app under a new publisher name; only something never checked is held.
+  const next = new Map([...lockIdentities(text), ["docs-only@1.0.0", bytes]]);
+  const meta = () => ({ versions: { "0.9.0": { _npmUser: { name: "alice" } }, "1.0.0": { _npmUser: { name: "GitHub Actions" }, dist: { integrity: bytes } } }, time: { "1.0.0": "2020-01-01T00:00:00Z" } });
+  assert.equal((await dependencyAgeGate(installed.packages, next, { meta })).added, 0);
+  const without = new Map([...lockIdentities(text), ["docs-only@0.9.0", bytes]]);
+  assert.equal((await dependencyAgeGate(without, next, { meta })).ok, false);
+  assert.match(cli, /dependencyAgeGate\(baseline\.packages \?\? baseline\.text, newLock/);
 });
