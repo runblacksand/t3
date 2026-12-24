@@ -721,16 +721,23 @@ async function verdictFor(ref, sha, current, { digest, mayCheck, force, channel,
   return verdict;
 }
 
-/** Reads the SHA-keyed verified baseline lockfile for `dependencyAgeGate` (last activated SHA, else current/floor commit). */
+/**
+ * The baseline for `dependencyAgeGate`. `text` is the SHA-keyed verified lockfile (last activated
+ * SHA, else current/floor commit). `packages` adds what the installed build was checked with, which
+ * its lockfile alone can lack: a repaired version, or one from a project builds have since left out.
+ */
 async function baselineLockfileFor(current, floor, { verifiedHead = null } = {}) {
   if (current?.sha) {
     const stored = readVerifiedLock(LOCKS_DIR, current.sha);
-    if (stored) return { text: stored, sha: current.sha };
+    if (stored) return withChecked({ text: stored, sha: current.sha }, current);
   }
   const baseSha = current?.sha ?? floor?.sha ?? null;
   if (!baseSha) return null;
-  return { text: await readUpstreamLockfile(baseSha, { verifiedHead }), sha: baseSha };
+  return withChecked({ text: await readUpstreamLockfile(baseSha, { verifiedHead }), sha: baseSha }, current);
 }
+
+const withChecked = (baseline, current) => current?.inventory
+  ? { ...baseline, packages: new Map([...validateInventory(current.inventory), ...lockIdentities(baseline.text)]) } : baseline;
 
 /** Runs the dependency age and integrity gate for a floating candidate. */
 async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, verifiedHead = null, noCache }) {
@@ -744,7 +751,7 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
   const newLock = await readUpstreamLockfile(sha, { verifiedHead });
   const { index } = await onlineFeed();
   await planRepairs(newLock, index, { known: alreadyInstalled(readJson(CURRENT, {}), index) });
-  const gate = await dependencyAgeGate(baseline.text, newLock, {
+  const gate = await dependencyAgeGate(baseline.packages ?? baseline.text, newLock, {
     cacheFile: noCache ? null : path.join(STATE, "dependency-metadata.json"),
     onProgress: verifiedHead ? (counts) => progress("verifying dependencies", counts) : undefined,
   });

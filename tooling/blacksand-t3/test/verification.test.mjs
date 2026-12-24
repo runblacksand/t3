@@ -451,7 +451,7 @@ test("floating selection shares the soaked list and verdict digest, retries on f
   vm.runInContext([
     section("function target(", "/** Downloads the pricing"),
     section("async function chooseTarget(", "const heldLine"),
-    section("function recordVerdict(", "/** Reads the SHA-keyed"),
+    section("function recordVerdict(", "/**\n * The baseline for `dependencyAgeGate`"),
   ].join("\n"), ctx);
   const fallback = await ctx.chooseTarget({}, {}, options);
   assert.equal(fallback.sha, previous);
@@ -515,7 +515,7 @@ test("one week away gives one review of the newest six-hour nightly, and the new
     "Date.now = now;", soakedTags.toString(),
     section("function target(", "/** Downloads the pricing"),
     section("async function chooseTarget(", "const heldLine"),
-    section("function recordVerdict(", "/** Reads the SHA-keyed"),
+    section("function recordVerdict(", "/**\n * The baseline for `dependencyAgeGate`"),
     section("function isPendingEligible(", "// --------------------------------------------------------------- commands"),
     section("async function update(opts)", "/**\n * Single owner command"),
     section("async function applyPending(", "async function cmdApply("),

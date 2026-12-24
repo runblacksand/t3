@@ -246,7 +246,8 @@ export async function dependencyAgeGate(baseLock, newLock, {
   const young = [];
   const unknown = [];
   const advisories = [];
-  const baseline = cacheFile && typeof baseLock === "string" ? checksum(baseLock) : null;
+  const baseline = cacheFile && (typeof baseLock === "string" || baseLock instanceof Map)
+    ? checksum(typeof baseLock === "string" ? baseLock : [...baseLock].sort(([a], [b]) => (a < b ? -1 : 1))) : null;
   const record = baseline ? readPrivateJson(cacheFile, METADATA_LIMIT) : null;
   let previous = {};
   try {
