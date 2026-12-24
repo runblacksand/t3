@@ -81,6 +81,7 @@ import { emitOsc7501 } from "../lib/osc7501.mjs";
 import { channelEntry, compareRefs, emptyPin, isReleaseTag, pinReleaseOf, readPin, unreleasedPin, upgradeProblem, upgradedEntry, upstreamTagCommit, writePin } from "../lib/pin.mjs";
 import { PROVIDER_MIN_AGE_HOURS, PROVIDER_VERSIONS_FILE, refreshProviderVersions, writeProviderVersions } from "../lib/providers.mjs";
 import { builderHomeProblem, builderReachable, runAsBuilder, testAsBuilder, withCandidate } from "../lib/builder.mjs";
+import { banners } from "../lib/notices.mjs";
 import { prepareFix, unpack } from "../lib/prepare.mjs";
 import { channelPolicy, checkFloors, floorLine, needsFloorRaise, unpinnedProblem } from "../lib/channels.mjs";
 import { emptyDrift, renderDriftReport, upstreamSource } from "../lib/drift.mjs";
@@ -257,7 +258,7 @@ async function monitorInstalled(current, verifiedHead = null) {
   if (blocked.length) {
     log("Installed build needs review: " + blocked.slice(0, 12).join(", "));
     if (last?.sha !== current.sha || String(last.blocked) !== String(blocked)) {
-      platform.notify("T3 Code security review needed", "The installed build was flagged. Check for updates or run blacksand t3 status.");
+      platform.notify(...banners.flagged());
     }
   }
   return repairable;
@@ -1306,7 +1307,7 @@ async function cmdUpdate(opts) {
   try {
     const self = isRerun ? "skipped" : await selfUpdate();
     if (self === "refused") {
-      platform.notify("blacksand-t3 self-update refused", "origin/main has commits self-update won't take. See state/blacksand-t3.log.");
+      platform.notify(...banners.refused());
     }
     if (self === "updated") {
       await rerunHoldingLock(release);
@@ -1381,7 +1382,7 @@ async function cmdPrepareFix({ quiet = false, force = false } = {}) {
   if (result.status === "ready") fs.writeFileSync(patch, result.patch, { mode: 0o600 });
   save(result.status, result.why ?? null);
   log(result.status === "ready" ? `a rule fix for ${name} is ready to review: ${patch}` : `no rule fix for ${name}: ${sanitizeGuest(result.why, 240).text}`);
-  platform.notify("T3 Code (blacksand) rule fix", result.status === "ready" ? `A fix for ${name} passed the checks and is ready for your review.` : `Couldn't prepare a fix for ${name}. It needs you.`);
+  platform.notify(...banners.drafted(name, result.status === "ready"));
 }
 
 /** The packaged server runs on a disposable copy. Clean up even a partial copy. */
@@ -1445,7 +1446,7 @@ async function buildStageVerifyAndActivate(build, current, opts, { lockText = nu
     if (stageOnly) {
       keepPending(staged, build, { lockText });
       if (!opts.json) {
-        platform.notify("T3 Code (blacksand) update ready", `${build.version} is built. Restart T3 Code (blacksand) from the update button in its sidebar.${leftOut}`);
+        platform.notify(...banners.ready(build.version, leftOut));
       }
     } else {
       try {
@@ -1459,7 +1460,7 @@ async function buildStageVerifyAndActivate(build, current, opts, { lockText = nu
         staged = null;
         throw new Error(`${build.version} is built but couldn't be installed (${error.message}); it stays staged for recheck on the next update or restart`);
       }
-      if (!opts.json) platform.notify("T3 Code (blacksand) updated", `${build.version} installed.${leftOut}`);
+      if (!opts.json) platform.notify(...banners.installed(build.version, leftOut));
     }
     staged = null;
     if (session && !skipped.length) emit({ type: "compilation", cache: session.finish(compilation, gates) });
@@ -1500,7 +1501,7 @@ async function update(opts) {
     });
     publishHostStatus({ needs: auth.needs, policyHead: auth.head });
     emitOsc7501({ segment: channel, state: "held", needs: auth.needs, title: `policy ${auth.reasonClass}` });
-    if (!opts.json && shouldNotify) platform.notify("T3 Code (blacksand) update refused", message);
+    if (!opts.json && shouldNotify) platform.notify(...banners.failed({ reasonClass: auth.reasonClass }));
     emit({ type: "error", message });
     process.exitCode = 1;
     return;
@@ -1544,7 +1545,7 @@ async function update(opts) {
         summary: error.message,
       });
       if (!opts.json && shouldNotify && needs !== "wait") {
-        platform.notify("T3 Code (blacksand) update failed", headline);
+        platform.notify(...banners.failed({ reasonClass, current: current.version }));
       }
     }
     publishHostStatus({ needs, policyHead: auth.head });
@@ -1602,7 +1603,7 @@ async function update(opts) {
       title: `${newestHeld.ref.replace(/^v/, "")} held`,
     });
     if (!opts.json && newestHeldIsNews && newestHeld.needs !== "wait" && newestHeld.needs !== "retry") {
-      platform.notify("T3 Code (blacksand) update held", heldLine(held, current.ref));
+      platform.notify(...banners.held({ version: newestHeld.ref, current: current.version, needs: newestHeld.needs, detail: newestHeld.detail }));
     }
   };
   if (newestHeld) {
@@ -1745,7 +1746,7 @@ async function update(opts) {
           await buildStageVerifyAndActivate(floorBuild, current, opts, { lockText: floorLock, verifiedHead: auth.head });
           publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
           emitOsc7501({ segment: driftId ?? channel, state: "needs_fix", needs, title: `${build.version} ${reasonClass}` });
-          if (!opts.json && recorded.shouldNotify) platform.notify("T3 Code (blacksand) installed signed floor", `${floorBuild.version} installed; ${build.version} held (${reasonClass}).`);
+          if (!opts.json && recorded.shouldNotify) platform.notify(...banners.baseline(floorBuild.version, build.version));
           return;
         } catch (floorError) {
           log(`signed floor fallback ${auth.entry.floor.ref} also failed: ${floorError.message}`);
@@ -1755,13 +1756,13 @@ async function update(opts) {
       else {
         publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
         emitOsc7501({ segment: driftId ?? channel, state: needs === "fix" ? "needs_fix" : "held", needs, title: `${build.version} ${reasonClass}` });
-        if (!opts.json && recorded.shouldNotify) platform.notify("T3 Code (blacksand) update held", headline);
+        if (!opts.json && recorded.shouldNotify) platform.notify(...banners.held({ version: build.version, current: current.version, needs, detail }));
       }
     } else {
       publishHostStatus({ needs, targetVersion: build.version, policyHead: auth.head });
       emitOsc7501({ segment: channel, state: needs === "wait" ? "waiting" : "error", needs, title: `${build.version} ${reasonClass}` });
       if (!opts.json && needs !== "retry" && needs !== "wait") {
-        platform.notify("T3 Code (blacksand) update failed", headline);
+        platform.notify(...banners.failed({ reasonClass, current: current.version }));
       }
     }
     log(`update FAILED (${needs}/${reasonClass}), keeping the installed build: ${error.message}`);
@@ -1980,7 +1981,8 @@ async function cmdPoll(opts) {
         prevNeeds &&
         (prevNeeds.reasonClass === "policy_unverified" ||
           prevNeeds.reasonClass === "unisolated_floating" ||
-          prevNeeds.reasonClass === "signing_missing");
+          prevNeeds.reasonClass === "signing_missing" ||
+          prevNeeds.reasonClass === "signing_failed");
       if (!preserveHostHold) clearNeedsState();
     }
 
@@ -2077,7 +2079,7 @@ async function cmdApply(opts) {
     await applyPending(expectedBuild(opts), true);
   } catch (error) {
     log(`update not applied: ${error.message}; the new build stays staged`);
-    platform.notify("T3 Code (blacksand) update not applied", error.message);
+    platform.notify(...banners.notApplied());
     process.exitCode = 1;
   }
   platform.launch();

@@ -35,6 +35,7 @@ export const REASON_CLASSES = Object.freeze([
   "release_revoked",
   "transient_network",
   "signing_missing",
+  "signing_failed",
   "clock_skew",
   "policy_unverified",
   "unisolated_floating",

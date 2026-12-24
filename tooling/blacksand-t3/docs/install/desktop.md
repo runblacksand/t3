@@ -83,6 +83,9 @@ The restored threads belong to the Local environment.
 ## Open the app
 
 Run `blacksand t3 launch`, or open T3 Code (blacksand) from Applications or your launcher.
+The first time an update has something to tell you, macOS asks whether to allow
+notifications from T3 Code (blacksand). Click **Allow**, or later ones won't show.
+
 If macOS asks for the app's Keychain item, click **Always Allow**
 ([when it does](signing-macos.md)).
 

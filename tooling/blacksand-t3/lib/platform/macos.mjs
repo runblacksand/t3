@@ -153,17 +153,40 @@ function sign(appPath) {
   if (!identity) {
     throw new Error("no configured signing identity; run ./install.sh, or `blacksand t3 signing adopt`, before staging the app");
   }
+  patiently(identity, appPath, "retry");
+  log(`signed with ${identity.name} (${identity.hash.slice(0, 10)})`);
+}
+
+const SIGNING_TRIES = 8, SIGNING_PAUSE = 30_000;
+
+/**
+ * Signs, waiting out a fault of macOS's: now and then codesign reports errSecInternalComponent
+ * and "unable to build chain" for everything signed with a good Apple certificate, for up to
+ * a minute or two, and then works again (seen on 27.2.1; what sets it off isn't known).
+ */
+function patiently(identity, target, needs) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return codesign(identity, target);
+    } catch (error) {
+      if (attempt === SIGNING_TRIES) throw Object.assign(new Error(`macOS couldn't sign with ${identity.name}: ${error.message}`), { needs, reasonClass: "signing_failed" });
+      log(`macOS couldn't sign; trying again in ${SIGNING_PAUSE / 1000} s (${attempt} of ${SIGNING_TRIES - 1})`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SIGNING_PAUSE);
+    }
+  }
+}
+
+function codesign(identity, target) {
   // codesign only resolves identities (and Apple's intermediate) from keychains
   // on the user search list, even with --keychain. Add ours for this one call.
   const searchList = userKeychains();
   run("security", ["list-keychains", "-d", "user", "-s", ...searchList, SIGNING_KEYCHAIN]);
   try {
     // --timestamp=none: never contact Apple's timestamp server.
-    run("codesign", ["--force", "--deep", "--timestamp=none", "--keychain", SIGNING_KEYCHAIN, "--sign", identity.hash, appPath]);
+    run("codesign", ["--force", "--deep", "--timestamp=none", "--keychain", SIGNING_KEYCHAIN, "--sign", identity.hash, target]);
   } finally {
     run("security", ["list-keychains", "-d", "user", "-s", ...searchList]);
   }
-  log(`signed with ${identity.name} (${identity.hash.slice(0, 10)})`);
 }
 
 // The Keychain item Electron encrypts the app's saved connections with, by the names
@@ -444,6 +467,43 @@ async function cmdSigning(opts, sub) {
   }
 }
 
+// ---------------------------------------------------------- notifications --
+
+// macOS shows a notification with the icon of the app that sent it, which for a script is
+// Script Editor's. This is a small app with ours. Opened any other way, as a click on the
+// notification does, it opens T3 Code.
+const NOTIFIER = `on run
+	set noteTitle to system attribute "BLACKSAND_NOTE_TITLE"
+	if noteTitle is "" then
+		tell application id "run.blacksand.t3" to activate
+	else
+		display notification (system attribute "BLACKSAND_NOTE_BODY") with title noteTitle
+		delay 1
+	end if
+end run
+`;
+
+/** Builds it once, at `notifier`: macOS remembers what you allowed by its signature. */
+function createNotifier(notifier) {
+  const dir = path.dirname(notifier), made = path.join(dir, "new.app"), resources = path.join(made, "Contents", "Resources");
+  const quiet = { stdio: "ignore", timeout: 60_000 };
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.rmSync(made, { recursive: true, force: true });
+  run("osacompile", ["-o", made, "-e", NOTIFIER], quiet);
+  const plist = path.join(made, "Contents", "Info.plist");
+  for (const [key, type, value] of [["CFBundleIdentifier", "-string", "run.blacksand.t3.notifier"], ["CFBundleName", "-string", path.basename(APP, ".app")], ["LSUIElement", "-bool", "true"]]) {
+    run("plutil", ["-replace", key, type, value, plist], quiet);
+  }
+  // Its own icon would win over the file.
+  childProcess.spawnSync("plutil", ["-remove", "CFBundleIconName", plist], quiet);
+  fs.rmSync(path.join(resources, "Assets.car"), { force: true });
+  fs.copyFileSync(path.join(APP, "Contents", "Resources", "icon.icns"), path.join(resources, "applet.icns"));
+  const identity = signingIdentity();
+  if (!identity) throw new Error("no signing identity");
+  codesign(identity, made);
+  fs.renameSync(made, notifier);
+}
+
 // --------------------------------------------------------------- launchd --
 
 const agentPlist = (label) => path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
@@ -596,10 +656,20 @@ export default {
 
   notify(title, message) {
     if (process.env.BLACKSAND_T3_HEADLESS) return;
-    childProcess.spawnSync("osascript", [
-      "-e",
-      `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`,
-    ]);
+    let first = true;
+    try {
+      const notifier = path.join(SHARED_STATE, "notifier", path.basename(APP));
+      first = !fs.existsSync(notifier);
+      if (first) createNotifier(notifier);
+      const env = { ...process.env, BLACKSAND_NOTE_TITLE: title, BLACKSAND_NOTE_BODY: message };
+      const sent = childProcess.spawnSync(path.join(notifier, "Contents", "MacOS", "applet"), [], { env, stdio: "ignore", timeout: 15_000 });
+      if (sent.status !== 0) throw new Error("the notifier didn't run");
+    } catch (error) {
+      log(`notifying without the app's icon (${error.message.split("\n")[0]})`);
+      first = true;
+    }
+    // macOS asks you to allow a new sender, and drops what it sent before you do.
+    if (first) childProcess.spawnSync("osascript", ["-e", `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`]);
   },
 
   statusLines() {
@@ -611,8 +681,18 @@ export default {
 
   /** Fails fast (<1 s) before fetching/building when no macOS signing identity is configured. */
   checkSigningReady() {
-    if (!signingIdentity()) {
+    const identity = signingIdentity();
+    if (!identity) {
       throw new Error("no configured signing identity; run ./install.sh, or `blacksand t3 signing adopt`, before updating");
+    }
+    // Sign something small, so a certificate macOS won't use stops here and not after a build.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blacksand-sign-"));
+    try {
+      const probe = path.join(tmp, "probe");
+      fs.copyFileSync("/usr/bin/true", probe);
+      patiently(identity, probe, "owner");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   },
 

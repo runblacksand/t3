@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { severityOf } from "../../everblack/policy.mjs";
 import { indexRecords, loadFeed, records, refreshFeed } from "../lib/advisories.mjs";
 import { dependencyAgeGate, validateInventory } from "../lib/gates.mjs";
+import { banners } from "../lib/notices.mjs";
 import { HttpError } from "../lib/http.mjs";
 import { hashArtifact, verifyActivationReceipt, writeActivationReceipt } from "../lib/ledger.mjs";
 import { checkResolution, expectedPackages } from "../lib/resolution.mjs";
@@ -299,7 +300,7 @@ test("an unchanged installed SHA is reassessed, a staged copy is refused, and a 
     checkRelease, assess, requireSafe, fresh, validateInventory, reviewExpired,
     readJson: (file) => file === "current" ? installed : file === "installed" ? shared : report,
     writeJsonAtomic: (file, value) => { if (file === "installed") shared = value; else report = value; },
-    log() {}, platform: { notify: () => alerts++ }, feed: { checkedAt: Date.now(), index: new Map() },
+    log() {}, platform: { notify: () => alerts++ }, banners, feed: { checkedAt: Date.now(), index: new Map() },
     onlineFeed: () => ctx.feed,
   });
   vm.runInContext(cli.slice(cli.indexOf("async function monitorInstalled("), cli.indexOf("async function buildUpstream(")), ctx);

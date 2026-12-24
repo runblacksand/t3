@@ -1,4 +1,5 @@
 import { explainGate, explainHosts } from "../lib/explain.mjs";
+import { banners } from "../lib/notices.mjs";
 import { test } from "node:test";
 import { soakedTags } from "../lib/upstream.mjs";
 import { expectedBuild, isExpectedBuild, pollOffer, staleRulesProblem, unexpectedBuildMessage } from "../lib/expect.mjs";
@@ -70,7 +71,7 @@ function fixture(overrides = {}) {
   const events = [], calls = [], writes = [], capsules = [];
   const noop = () => {};
   const ctx = vm.createContext({
-    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), installedInventory: noop, explainHosts, explainGate,
+    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), installedInventory: noop, explainHosts, explainGate, banners,
     planRepairs: () => ({ repairs: [], expected: new Map() }), onlineFeed: () => ({}),
     performance, verification, typecheckGates, buildGates, networkFailure, buildDriftCapsule, sanitizeGuest, checkFloors, needsFloorRaise, USE_BUILDER: false,
     floorLine, channelEntry, pinReleaseOf, upgradedEntry, upgradeProblem, isReleaseTag,
@@ -577,7 +578,7 @@ test("one week away gives one review of the newest six-hour nightly, and the new
   ctx.platform.notify = (_title, line) => alerts.push(line);
   await ctx.update({ channel: "nightly", force: true });
   assert.deepEqual(reviews.map(({ toSha, fallbackVersion }) => [toSha, Boolean(fallbackVersion)]), [[seventh.sha, true], [sixth.sha, false], [seventh.sha, false]]);
-  assert.deepEqual([shown.length, shown[0].driftId, "v" + shown[0].targetVersion, alerts], [1, "dr_7", seventh.ref, [seventh.ref]]);
+  assert.deepEqual([shown.length, shown[0].driftId, "v" + shown[0].targetVersion, alerts], [1, "dr_7", seventh.ref, [banners.held({ version: seventh.ref, current: current.version, needs: "fix" })[1]]]);
   const both = await offline();
   assert.deepEqual([both.sha, ...both.held.map(({ sha, detail }) => [sha, detail ?? null])], [current.sha, [seventh.sha, null], [sixth.sha, "why"]]);
   assert.equal(verdicts.at(-1).detail, "why");
