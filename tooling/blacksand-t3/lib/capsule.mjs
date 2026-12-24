@@ -577,7 +577,7 @@ export function clearNeedsState(file = sharedNeedsPath()) {
  * desktop app UI (zero guest bytes!). Returns null if nothing is actively held
  * or if the held state has been superseded.
  */
-export function uiEvaluationProjection(needsState, { currentDigest = null, currentSha = null, repoRoot = null } = {}) {
+export function uiEvaluationProjection(needsState, { currentDigest = null, currentSha = null, repoRoot = null, maintainer = false } = {}) {
   if (!needsState || needsState.schema !== DRIFT_SCHEMA) return null;
   if (!NEEDS_CLASSES.includes(needsState.needs)) return null;
   // Silent transient states never trigger amber UI.
@@ -602,6 +602,7 @@ export function uiEvaluationProjection(needsState, { currentDigest = null, curre
     fallbackVersion: CANONICAL_VER.test(String(needsState.fallbackVersion ?? "")) ? needsState.fallbackVersion : null,
     detail: typeof needsState.detail === "string" && DETAIL.test(needsState.detail) ? needsState.detail : null,
     repoRoot: typeof repoRoot === "string" && path.isAbsolute(repoRoot) ? repoRoot : null,
+    maintainer: maintainer === true,
     verifiedBranch: "main",
     updatedAt: typeof needsState.updatedAt === "string" ? needsState.updatedAt : new Date().toISOString(),
   };

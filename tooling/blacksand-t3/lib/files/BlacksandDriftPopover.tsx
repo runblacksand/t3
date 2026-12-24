@@ -27,9 +27,10 @@ export type BlacksandEvaluationState = NonNullable<DesktopUpdateState["blacksand
 
 /**
  * Lean, host-only prompt invoking `.agents/skills/t3-rule-drift/SKILL.md`. A security hold
- * (`investigate`) is read-only until the user approves a change.
+ * (`investigate`) is read-only until the user approves a change. Without `maintainer`, a fix
+ * is offered to the project as a pull request.
  */
-export function buildBlacksandDriftPrompt(driftId: string, investigate = false): string {
+export function buildBlacksandDriftPrompt(driftId: string, investigate: boolean, maintainer: boolean): string {
   return (
     `Follow .agents/skills/t3-rule-drift/SKILL.md to ${investigate ? "investigate" : "evaluate"} blacksand-t3 drift ${driftId}. ` +
     `Read host metadata first with \`./tooling/blacksand-t3/bin/t3 drift show ${driftId} --level L1 --json\`, ` +
@@ -40,7 +41,8 @@ export function buildBlacksandDriftPrompt(driftId: string, investigate = false):
       ? `This is a security hold: investigate only. Don't edit, build or approve anything until I say so.`
       : `Then review all broken rules together at host.toSha, including ` +
         `issues that persist from missed releases. Skip intermediate builds. Keep follow-up checks and fixes ` +
-        `for this target in this worktree. Stop for explicit maintainer approval on any security hold.`)
+        `for this target in this worktree. Stop for explicit maintainer approval on any security hold.` +
+        (maintainer ? "" : ` I'm not a maintainer: follow the skill's step 9 too, and publish nothing until I say so.`))
   );
 }
 
@@ -119,6 +121,8 @@ export function BlacksandDriftPopover({
     evaluation.driftId !== null &&
     evaluation.repoRoot !== null &&
     localEnvironment?.connection.phase === "connected";
+  const waitsForProject =
+    !evaluation.maintainer && evaluation.needs !== "owner" && evaluation.reasonClass !== "policy_held" && evaluation.reasonClass !== "installed_risk";
 
   const handleEvaluate = async () => {
     if (openingRef.current || !canEvaluate || !evaluation.driftId || !evaluation.repoRoot || !localEnvironment) return;
@@ -162,7 +166,7 @@ export function BlacksandDriftPopover({
           branch: evaluation.verifiedBranch,
           worktreePath: null,
           startFromOrigin: true,
-          prompt: buildBlacksandDriftPrompt(evaluation.driftId, investigate),
+          prompt: buildBlacksandDriftPrompt(evaluation.driftId, investigate, evaluation.maintainer),
         },
       );
       onClose();
@@ -195,6 +199,11 @@ export function BlacksandDriftPopover({
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-foreground">{review.title}</div>
           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{describeEvaluation(evaluation)}</p>
+          {waitsForProject ? (
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+              Nothing for you to do. It installs by itself once the project has a fix.
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -251,7 +260,7 @@ export function BlacksandDriftPopover({
             className="flex-1 gap-1.5"
           >
             {investigate ? <SearchIcon className="size-3" /> : <GitBranchIcon className="size-3" />}
-            {openingWorktree ? "Opening worktree…" : investigate ? "Investigate" : "Review in worktree"}
+            {openingWorktree ? "Opening worktree…" : investigate ? "Investigate" : evaluation.maintainer ? "Review in worktree" : "Help fix it"}
           </Button>
         ) : null}
         <Button

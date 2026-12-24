@@ -1921,6 +1921,7 @@ async function cmdPoll(opts) {
       currentDigest: digest,
       currentSha: current.sha,
       repoRoot: evaluationRepoRoot(),
+      maintainer: Boolean(installConfig?.devRepo),
     });
 
     if (release) await refreshProviders({ force: false });
@@ -2389,7 +2390,7 @@ function cmdStatus() {
     for (const item of report.blocked) console.log("blocked:   " + item);
     for (const item of report.notices) console.log("notice:    " + item);
   }
-  const needs = uiEvaluationProjection(readNeedsState(), { currentDigest: digest, currentSha: current?.sha, repoRoot: evaluationRepoRoot() });
+  const needs = uiEvaluationProjection(readNeedsState(), { currentDigest: digest, currentSha: current?.sha, repoRoot: evaluationRepoRoot(), maintainer: Boolean(installConfig?.devRepo) });
   if (needs) {
     console.log(`held:      ${needs.toVersion ?? "upstream"} [${needs.needs}/${needs.reasonClass}]${needs.driftId ? ` (${needs.driftId})` : ""}`);
   }
