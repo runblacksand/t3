@@ -62,10 +62,10 @@ These steps work on Apple silicon or Intel. Run them from your admin account.
    `/usr/bin/git`. On Intel it runs from `/usr/local/bin/git`. Node meets the floor
    above. `npm` is Homebrew's. Builds, the evaluator and self-update call it, so it
    must be on the same `PATH`.
-4. **1Password app.** Sign in, and turn on **Settings → Developer → Integrate with
-   1Password CLI**. On macOS, `install.sh` keeps the shared code-signing certificate
-   in 1Password, and it stops before installing anything if the app is missing
-   ([signing](../install/signing-macos.md)). It installs the 1Password CLI itself.
+4. **1Password app, optional.** Use it to
+   [share one signing certificate](../install/signing-macos.md#share-it-with-your-other-macs-optional)
+   between your Macs. Sign in, and turn on **Settings → Developer → Integrate with
+   1Password CLI**. `install.sh` installs the CLI itself when you name a vault.
    If 1Password is also your SSH agent, turn on **Use the SSH agent**
    ([your SSH key](../accounts/agent-accounts.md#your-ssh-key)). Don't use
    `op whoami` as a check. Under app integration it can say "not signed in" while
@@ -88,8 +88,8 @@ These steps work on Apple silicon or Intel. Run them from your admin account.
    to that CLI. The tool can read the traffic it re-signs
    ([threat model](../security/threat-model.md#non-goals)).
 
-`install.sh` uses Homebrew to install git, Node, Rust and the 1Password CLI when
-they're missing or below a floor. It also installs the pinned pnpm. It doesn't
+`install.sh` uses Homebrew to install git, Node and Rust when they're missing or below a
+floor, and the 1Password CLI when you name a vault. It also installs the pinned pnpm. It doesn't
 upgrade anything else ([keeping current](../install/keeping-current.md)). Rust from
 Homebrew brings about 2 GB of LLVM.
 
@@ -119,7 +119,7 @@ x64 or arm64. Linux supports no other role yet.
 | Account | For | Needed when |
 |---|---|---|
 | GitHub | Cloning needs no account. You need a login only to push. | optional |
-| Apple Account (free) | the Apple Development signing certificate; Xcode downloads | macOS |
-| 1Password | the shared signing certificate (macOS); your SSH key, if you use its agent | macOS |
+| Apple Account (free) | the Apple Development signing certificate, which stops repeated Keychain prompts; Xcode downloads | optional |
+| 1Password | sharing the signing certificate between Macs; your SSH key, if you use its agent | optional |
 | Tailscale | the network between desktop, host and phone | host, phone, Screen Sharing |
 | Provider accounts (Anthropic, OpenAI and others) | signing the agent CLIs in | wherever agents run |

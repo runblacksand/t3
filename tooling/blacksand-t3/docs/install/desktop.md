@@ -12,8 +12,8 @@ tooling/blacksand-t3/install.sh
 
 Run it as yourself, not with sudo. It refuses to run as root, and it asks for your
 password when it needs it. It's safe to rerun. Run it in a terminal at the machine,
-not over SSH. On macOS, 1Password asks for approval in a dialog, and so does Keychain
-for a self-signed certificate. With a standby lane on a Mac, use
+not over SSH. On macOS, trusting a self-signed certificate asks for your password in a dialog,
+and 1Password asks for approval if you share the certificate through it. With a standby lane on a Mac, use
 `tooling/blacksand-t3/install.sh --role both` ([standby](standby.md)).
 
 ## What it does
@@ -37,9 +37,9 @@ On both platforms, it:
 
 On macOS, it also:
 
-- Installs git, Node, Rust and the 1Password CLI with Homebrew where they're missing.
-- Sets up the shared code-signing certificate from 1Password
-  ([signing](signing-macos.md)).
+- Installs git, Node and Rust with Homebrew where they're missing.
+- Sets up a code-signing certificate on this Mac, or the one your Macs
+  [share](signing-macos.md#share-it-with-your-other-macs-optional).
 - Installs the app in `/Applications/T3 Code (blacksand).app` when you're an admin, and in
   `~/Applications` otherwise. It runs the updater as a LaunchAgent, which runs while
   you're logged in.
@@ -71,8 +71,7 @@ blacksand t3 status
 
 It shows the installed pinned release, `role: ui` or `both`, and
 `builds: as _blacksand-build`. On macOS, the schedule line ends in
-`(LaunchAgent: while you're logged in)`, and `signing:` names an Apple Development
-certificate.
+`(LaunchAgent: while you're logged in)`, and `signing:` names your certificate.
 
 ## Before the first launch: your own threads (optional)
 
@@ -84,7 +83,7 @@ The restored threads belong to the Local environment.
 ## Open the app
 
 Run `blacksand t3 launch`, or open T3 Code (blacksand) from Applications or your launcher.
-On macOS, after the first build signed with the shared certificate, macOS asks twice
+On macOS, after the first build signed with a certificate, macOS asks twice
 for the app's Keychain item. Click **Always Allow** both times.
 
 The Local environment runs agents as you, with access to your home. If this desktop

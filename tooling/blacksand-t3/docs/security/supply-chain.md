@@ -57,7 +57,7 @@ machine re-checks it. There's no CI here ([T3-0001](../../../../docs/decisions/t
 | Rust on Linux | rustup-init 1.29.2 pinned by SHA-256; toolchain 1.99.1 |
 | git | 2.55.0 or later, checked before every call; run with the machine's git configuration ignored, HTTPS only |
 | Node on Linux | v26.15.0 from nodejs.org, checked against a SHA-256 pinned in `install.sh`. The pin was taken from nodejs.org's `SHASUMS256.txt` after checking its signature with `gpgv`; the installer checks the digest, not the signature |
-| Homebrew packages (macOS: git, Node, Rust, the 1Password CLI) | Homebrew's own trust; not pinned or age-gated |
+| Homebrew packages (macOS: git, Node, Rust, and the 1Password CLI if you use it) | Homebrew's own trust; not pinned or age-gated |
 | Electron and native prebuilt binaries | versions pinned by upstream's lockfile; not built here |
 
 ## Advisories

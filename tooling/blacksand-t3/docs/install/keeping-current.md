@@ -16,7 +16,7 @@ rest current.
   restart.
 - **Xcode.** Update it from the App Store. Then run `sudo xcodebuild -runFirstLaunch`,
   and `xcodebuild -downloadPlatform iOS` for the matching simulator runtime.
-- **Homebrew and what it installed.** That's git, Node, Rust, the 1Password CLI, the
+- **Homebrew and what it installed.** That's git, Node, Rust, the 1Password CLI if you use it, the
   Android cask, the JDK, ffmpeg, and `tailscale` on a host. Run
   `brew update && brew upgrade` from your admin account. On a host, then redo
   [Tailscale's update steps](../networking/tailscale.md#updating-tailscaled).

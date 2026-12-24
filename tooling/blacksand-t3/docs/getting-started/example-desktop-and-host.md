@@ -47,7 +47,8 @@ Set up the host first, because the desktop's SSH steps need it running.
 3. **The host.**
    1. Set the [power, FileVault and network settings](../install/host.md), then
       [clone and check the clone](../install/clone.md), then run
-      `tooling/blacksand-t3/install.sh --role host` **(you: approve 1Password and sudo)**.
+      `BLACKSAND_T3_VAULT=Personal tooling/blacksand-t3/install.sh --role host`
+      **(you: approve 1Password and sudo)**.
    2. Optionally, set up [Screen Sharing](../remote-access/screen-sharing.md) now,
       before any agent account.
    3. [Create `agent-claude` and turn on Remote Login](../accounts/agent-accounts.md#create-an-agent-account)
@@ -59,7 +60,8 @@ Set up the host first, because the desktop's SSH steps need it running.
    6. Optionally, set up [your phone](../remote-access/phone.md) **(you: the phone)**.
 4. **The desktop.**
    1. [Clone and check the clone](../install/clone.md), then run
-      `tooling/blacksand-t3/install.sh --role both` ([desktop](../install/desktop.md)).
+      `BLACKSAND_T3_VAULT=Personal tooling/blacksand-t3/install.sh --role both`
+      ([desktop](../install/desktop.md)).
    2. Optionally, [restore your own threads](../install/desktop.md#before-the-first-launch-your-own-threads-optional)
       before the first launch.
    3. Optionally, set up [the standby lane](../install/standby.md).
