@@ -1,4 +1,5 @@
 // Scanner metadata may escalate a finding, but never authorize an exception.
+const levels = new Set(["CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW", "NEGLIGIBLE", "MALWARE"]);
 const notices = new Set(["MODERATE", "MEDIUM", "LOW", "NEGLIGIBLE", "CRASH-ONLY"]);
 
 // A CVSS 3 or 4 vector that exposes and changes nothing, here or in a later system.
@@ -25,7 +26,7 @@ export function severityOf(id, level, cwes = [], ratings = []) {
   if (id.startsWith("MAL-") || cwes.includes("CWE-506")) return "MALWARE";
   const severity = String(level).toUpperCase();
   if (["HIGH", "CRITICAL"].includes(severity) && crashOnly(ratings)) return "CRASH-ONLY";
-  return notices.has(severity) || ["HIGH", "CRITICAL", "MALWARE"].includes(severity) ? severity : "UNKNOWN";
+  return levels.has(severity) ? severity : "UNKNOWN";
 }
 
 export function repairable(severity) {

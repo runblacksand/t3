@@ -209,7 +209,7 @@ function applyWrite(root, rule, digests = upstreamDigests()) {
 }
 
 /**
- * Rewrites a file with `rule.transform(source, { read })`, for edits whose
+ * Rewrites a file with `rule.transform(source, { read, file })`, for edits whose
  * targets depend on upstream's content (e.g. catalog versions). `read(relative)`
  * gives another file in the checkout as it is now, never through a symlink. The
  * rule's own code is the check; anything it can't handle should throw RuleDrift.
@@ -224,7 +224,7 @@ function applyTransform(root, rule, digests = upstreamDigests()) {
     if (!exists(other)) throw new RuleDrift(`${rule.id}: ${relative} no longer exists`, { file: relative });
     return readSafe(other);
   };
-  writeSafe(file, rule.transform(source, { read }));
+  writeSafe(file, rule.transform(source, { read, file: rule.file }));
 }
 
 /**

@@ -1292,9 +1292,10 @@ export const makeRules = ({ updater, build }) => [
       file: "apps/server/src/peer/handoff/HandoffScratch.ts",
       kind: "transform",
       transform(source, { file }) {
-        // Everything below the imports was reviewed, and tar must be the one import by that name.
-        const body = source.slice(source.lastIndexOf("\nimport ")).replace(/^\nimport [^;]*;\n/, "");
-        if (source.split('\nimport * as Tar from "tar";\n').length !== 2 || createHash("sha256").update(body).digest("hex") !==
+        // Only plain imports, tar among them, may stand above the reviewed code.
+        const [imports] = /^(?:\n*import (?:[\w*{][^;"'()]* from )?"[^"\n]+";\n)*/.exec(source);
+        const body = source.slice(imports.length);
+        if (!imports.includes('\nimport * as Tar from "tar";\n') || createHash("sha256").update(body).digest("hex") !==
             "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2") {
           throw new RuleDrift("Unreviewed tar handoff implementation", { file });
         }

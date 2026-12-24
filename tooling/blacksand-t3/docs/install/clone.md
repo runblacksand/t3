@@ -94,12 +94,12 @@ Then, from the folder the clone goes in (it makes `blacksand`, which mustn't exi
   cd "$dir"
   test "$(g rev-parse --is-shallow-repository)" = false
   # The fetched tip and the checkpoint each have exactly one first commit, the
-  # published root, and the checkpoint is on the tip's history.
+  # recorded root, and the checkpoint is on the tip's history.
   tip=$(g rev-parse --verify "HEAD^{commit}")
   test "$(g rev-list --max-parents=0 "$tip")" = "$BLACKSAND_ROOT"
   test "$(g rev-list --max-parents=0 "$BLACKSAND_CHECKPOINT")" = "$BLACKSAND_ROOT"
   g merge-base --is-ancestor "$BLACKSAND_CHECKPOINT" "$tip"
-  # The root lists exactly the published keys, as a regular file, and one of them signed it.
+  # The root lists exactly the recorded keys, as a regular file, and one of them signed it.
   test "$(g ls-tree "$BLACKSAND_ROOT" -- .allowed_signers | cut -c1-11)" = "100644 blob"
   g cat-file blob "$BLACKSAND_ROOT:.allowed_signers" > "$work/root.allowed_signers"
   test -s "$BLACKSAND_SIGNERS"

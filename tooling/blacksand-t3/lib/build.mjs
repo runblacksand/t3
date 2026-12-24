@@ -17,9 +17,9 @@ import { featureIndex, skipDependents } from "./features.mjs";
 import { forbiddenInBuild, isSpeechPackage, makeRules } from "./rules.mjs";
 import loopback from "./files/loopback.cjs";
 import { verifySnapshot } from "./builder.mjs";
-import { inTree, isRegistryVersion, parseLockfile, splitPackage } from "./lockfile.mjs";
+import { isRegistryVersion, parseLockfile, splitPackage } from "./lockfile.mjs";
 import { DEADLINES } from "./git.mjs";
-import { applyRules, defuseHosts, findHostSites, findHosts, scanForbidden } from "./strip-engine.mjs";
+import { applyRules, defuseHosts, findHostSites, findHosts, insideRoot, scanForbidden } from "./strip-engine.mjs";
 import { decodeIndex, requireSafe } from "./protection.mjs";
 import { ageText, pool, lockIdentities } from "./gates.mjs";
 import { neededOverrides, readOverrides } from "./overrides.mjs";
@@ -209,10 +209,14 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
     });
     log(skipped.size ? `applying strip rules without: ${[...skipped.keys()].join(", ")}` : "applying strip rules");
     const failures = applyRules(WORK, rules.filter((rule) => !skipped.has(featureOf.get(rule.id))), { target });
+    const strict = leaveOutFailed(failures, featureOf, skipped);
+    if (failures.length && !strict.length && !pnpm) {
+      for (const failure of failures) log(`  leaving out ${featureOf.get(failure.id)}: ${failure.message.split("\n")[0]}`);
+      continue;
+    }
     const known = knownHosts();
     const dead = defuseHosts(WORK, HOST_SCAN_DIRS, (host) => !isReservedHost(host) && !known.has(host.toLowerCase()));
     if (dead.length) log(`rewrote ${dead.length} unfamiliar URL(s) in comments and unshipped files to .invalid: ${[...new Set(dead.map(({ host }) => host))].sort().join(", ")}`);
-    const strict = leaveOutFailed(failures, featureOf, skipped);
     if (strict.length || pnpm) {
       const failure = new StrictDrift(stopMessage({ strict, pnpm }), strict.length ? describe(strict) : null, {
         ruleIds: strict.map((failure) => failure.id).sort(),
@@ -221,11 +225,8 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
       // Static evidence only. The partially stripped tree can never be built.
       throw routeStrictFailure(failure, strict, unknownSourceHosts(), findHostSites(WORK, HOST_SCAN_DIRS));
     }
-    if (!failures.length) {
-      if (skipped.size) log(`left out: ${[...skipped.keys()].join(", ")}`);
-      return { skipped, drift, rules, featureOf };
-    }
-    for (const failure of failures) log(`  leaving out ${featureOf.get(failure.id)}: ${failure.message.split("\n")[0]}`);
+    if (skipped.size) log(`left out: ${[...skipped.keys()].join(", ")}`);
+    return { skipped, drift, rules, featureOf };
   }
 }
 
@@ -614,6 +615,11 @@ export function resolveLockfile(opts = { cwd: WORK, env: buildEnv() }, { pnpm = 
   return fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8");
 }
 
+/** Deletes what was installed for `projects`, never through a symlink upstream's commit could hold. */
+export function removeInstalled(root, projects) {
+  for (const where of new Set(projects)) fs.rmSync(insideRoot(root, path.join(where, "node_modules")), { recursive: true, force: true });
+}
+
 async function installDependencies(opts, sha, index, repairs, known) {
   const overrides = [...readOverrides(), ...repairs];
   log("installing dependencies");
@@ -626,21 +632,16 @@ async function installDependencies(opts, sha, index, repairs, known) {
   const tree = trackedTree(mirrorOut(["ls-tree", "-r", "-t", "-z", sha], { dir: opts.cwd }, `listing ${sha.slice(0, 10)}'s files`));
   const effective = fs.readFileSync(path.join(opts.cwd, "pnpm-lock.yaml"), "utf8");
   checkLinksInTree(effective, opts.cwd, tree);
-  const inventory = lockIdentities(effective);
+  const lock = parseLockfile(effective);
+  const inventory = lockIdentities(lock);
   requireSafe(inventory, index, log, known);
   // Upstream's docs, mobile and other projects no build here uses stay uninstalled, and unchecked.
-  const { unused, importers } = parseLockfile(effective);
+  const { unused, importers } = lock;
   const locked = inLock(effective);
   const unchecked = () => fs.existsSync(path.join(opts.cwd, "node_modules"))
     ? [...installedPackages(opts.cwd)].filter((pkg) => !locked.has(pkg) && !locked.has(`${splitPackage(pkg).name}@*`)) : [];
   // pnpm keeps what an earlier build installed here, so start clean when any of it isn't in this lockfile.
-  if (unchecked().length) {
-    const projects = [...unused, ...[...importers.keys()].map((key) => key.slice(key.indexOf("/") + 1))];
-    for (const where of new Set(projects)) {
-      if (!inTree(where)) throw new Error(`pnpm-lock.yaml: ${where} isn't a folder in upstream's tree`);
-      fs.rmSync(path.join(opts.cwd, where, "node_modules"), { recursive: true, force: true });
-    }
-  }
+  if (unchecked().length) removeInstalled(opts.cwd, [...unused, ...[...importers.keys()].map((key) => key.slice(key.indexOf("/") + 1))]);
   run(verifiedPnpm(), ["install", "--frozen-lockfile", "--no-trust-lockfile", "--ignore-pnpmfile", ...unused.map((where) => `--filter=!./${where}`)], opts);
   const extra = unchecked();
   if (extra.length) throw new Error(`pnpm installed ${extra.length} package(s) nothing checked: ${extra.sort().slice(0, 12).join(", ")}`);

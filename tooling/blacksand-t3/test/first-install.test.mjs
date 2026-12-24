@@ -4,8 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as vm from "node:vm";
 
+import { removeInstalled } from "../lib/build.mjs";
 import { dependencyAgeGate, lockIdentities, validateInventory } from "../lib/gates.mjs";
 import { parseLockfile } from "../lib/lockfile.mjs";
 import { carriedFindings } from "../lib/protection.mjs";
@@ -54,8 +57,23 @@ test("projects no build uses are left out with everything only they need; a proj
   assert.ok(!parsed.edges.has("docs-only@1.0.0") && !parsed.deps.has("docs-child@1.0.0") && !parsed.resolutions.has("mobile-only@1.0.0"));
   assert.deepEqual(parsed.constraints.get("shared-dep@1.0.0"), ["^1.0.0"], "a left-out project's exact pin holds nothing back");
   assert.throws(() => parseLockfile(lock({ link: "apps/docs" })), /apps\/web links @t3tools\/shared \(apps\/docs\), a project the build leaves out/);
+  for (const where of ["apps/docs/../../apps/server", "apps/docs/../server", "/apps/docs", "evals/node_modules/x"]) {
+    assert.throws(() => parseLockfile(lock().replace("  apps/docs:", `  ${where}:`)), /isn't a path in upstream's tree/, where);
+  }
   const build = fs.readFileSync(new URL("../lib/build.mjs", import.meta.url), "utf8");
   assert.match(build, /unused\.map\(\(where\) => `--filter=!\.\/\$\{where\}`\)\], opts\);\n[\s\S]{0,300}packages?\(s\) nothing checked/, "and the install is checked against that");
+});
+
+test("clearing an earlier install never follows a folder upstream turned into a symlink", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3b-clear-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "work");
+  for (const where of ["elsewhere", "work", "work/apps/web"]) fs.mkdirSync(path.join(dir, where, "node_modules/x"), { recursive: true });
+  fs.symlinkSync("../../elsewhere", path.join(root, "apps/docs"));
+  removeInstalled(root, [".", "apps/web", "apps/gone"]);
+  assert.deepEqual([root, path.join(root, "apps/web")].map((at) => fs.existsSync(path.join(at, "node_modules"))), [false, false]);
+  assert.throws(() => removeInstalled(root, ["apps/docs"]), /apps\/docs is a symlink/);
+  assert.ok(fs.existsSync(path.join(dir, "elsewhere/node_modules/x")));
 });
 
 test("an unfixable high advisory outside the build blocks nobody, and one in the signed baseline still lets a first install land", async () => {

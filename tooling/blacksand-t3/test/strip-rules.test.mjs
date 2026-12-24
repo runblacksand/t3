@@ -386,6 +386,14 @@ test("the handoff adapter requires the reviewed migration, exact pin and reviewe
     assert.ok(reviewed.includes(from), from);
     assert.equal(apply(adapter.id, reviewed.replace(from, to), adapter).failures.length, 1, to);
   }
+  // Nothing but imports may stand above the reviewed code, and the tar import must be real.
+  const tar = 'import * as Tar from "tar";';
+  for (const changed of [
+    'fetch("x");\n' + reviewed, 'import("x");\n' + reviewed, reviewed.replace(tar, tar + '\nfetch("x");'),
+    reviewed.replace(tar, "/*\n" + tar + '\n*/\nimport * as Tar from "./other";'), reviewed.replace(tar, "// " + tar),
+  ]) {
+    assert.deepEqual(apply(adapter.id, changed, adapter).failures.map(({ file }) => file), [adapter.file], "refused, and the hold names the file");
+  }
 });
 
 test("the lazy CLI retains trace suppression and drops the hidden worker, failing on partial drift", () => {

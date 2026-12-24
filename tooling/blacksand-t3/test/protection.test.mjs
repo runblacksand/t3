@@ -4,6 +4,7 @@ import { crc32, gzipSync } from "node:zlib";
 import * as fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { severityOf } from "../../everblack/policy.mjs";
 import { indexRecords, loadFeed, records, refreshFeed } from "../lib/advisories.mjs";
 import { dependencyAgeGate, validateInventory } from "../lib/gates.mjs";
 import { HttpError } from "../lib/http.mjs";
@@ -73,6 +74,7 @@ test("a high advisory that can only crash the program is a notice, and any other
     [v3("C:N/I:N/A:H"), v4("VC:H/VI:N/VA:H")],
   ]) assert.equal(blocked(real), 1, JSON.stringify(real));
   assert.equal(blocked([v3("C:N/I:N/A:H")], { id: "MAL-2026-9" }), 1, "malware is never a crash");
+  assert.equal(severityOf("GHSA-x", "CRASH-ONLY"), "UNKNOWN", "only the ratings can say so, never an advisory's own label");
   const [note] = assess(inventory, indexRecords([{ ...entry, severity: [v3("C:N/I:N/A:H")] }]), rules, now).notices;
   assert.match(note, /CRASH-ONLY/);
 });
@@ -270,6 +272,24 @@ test("refresh reconciles a lagging archive, tied changes and withdrawals, never 
   assert.throws(() => [...records(zip)], /Damaged/);
 });
 
+test("every install and rollback shares the inventory now installed, and an older record without one clears it", () => {
+  const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
+  const files = new Map();
+  const ctx = vm.createContext({
+    CURRENT: "current", PREVIOUS: "previous", PENDING: "pending", RECEIPT: "receipt", INSTALLED: "installed", platform: { pendingPath: "app" },
+    writeJsonAtomic: (file, value) => files.set(file, value), readJson: (file, fallback) => files.get(file) ?? fallback, fs: { rmSync: (file) => files.delete(file) },
+  });
+  vm.runInContext(cli.slice(cli.indexOf("function commitRecords("), cli.indexOf("function install(dir")) +
+    cli.slice(cli.indexOf("const installedInventory ="), cli.indexOf("/** Findings the installed build already has")) + "globalThis.shared = () => installedInventory({});", ctx);
+  const newer = { sha, inventory }, older = { sha: "b".repeat(40), inventory: [["older@1.0.0", integrity]] };
+  ctx.commitRecords({ current: newer, previous: older, clearPending: true });
+  assert.deepEqual(ctx.shared(), inventory);
+  ctx.commitRecords({ current: older, previous: newer, clearPending: false });
+  assert.deepEqual(ctx.shared(), older.inventory, "rolled back");
+  ctx.commitRecords({ current: { sha }, previous: older, clearPending: false });
+  assert.equal(ctx.shared(), undefined);
+});
+
 test("an unchanged installed SHA is reassessed, a staged copy is refused, and a withdrawal clears the warning", async () => {
   const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
   let report, shared, installed = {}, alerts = 0;
@@ -292,7 +312,6 @@ test("an unchanged installed SHA is reassessed, a staged copy is refused, and a 
   assert.equal(alerts, 1);
   assert.equal(ctx.installedRisk(current).reasonClass, "installed_risk");
   // An update may keep a finding the installed build has, never bring one; a first install has none.
-  assert.deepEqual(shared.inventory, inventory);
   installed = current;
   ctx.checkStaged(current);
   installed = { sha, inventory: [["@scope/lib@1.0.0", integrity]] };

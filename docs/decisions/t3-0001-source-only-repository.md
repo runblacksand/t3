@@ -51,7 +51,8 @@ installs are at risk until it's noticed; existing ones aren't.
 - **Simpler custody, weaker key.** A day-to-day key that unlocks without a hardware touch can
   sign anything here, including a change to `.allowed_signers`. Whoever holds it is the
   maintainer as far as machines can tell. The protection is 1Password's own (its vault, the
-  approval prompt for each use), plus, once one is published, an anchor outside GitHub.
+  approval prompt for each use), plus the signing key's
+  fingerprint published outside GitHub.
 - **GitHub account access alone can't sign.** A commit the listed key didn't sign is refused,
   and machines keep building what they have. It can still move `main` to any commit the key
   already signed on top of `main`, such as the maintainer's own unmerged branch: the key signs
