@@ -22,8 +22,6 @@ export function parsePolicy(text) {
     Object.keys(r.parents).length && Object.entries(r.parents).every(([pkg, p]) =>
       exact(pkg) && digest(p.integrity) && p.range.trim() &&
       (!p.patch || (!p.existingPatch && /^[a-z0-9-]+\.patch$/.test(p.patch))) &&
-      (p.serverTarPatch === undefined || (r.source === "tar@7.5.22" && r.pkg === "tar@8.1.9" &&
-        pkg === "app-builder-lib@26.16.1" && p.existingPatch && /^[a-f0-9]{64}$/.test(p.serverTarPatch))) &&
       (!p.existingPatch || /^[a-f0-9]{64}$/.test(p.existingPatch)));
   if (Object.keys(rules).sort().join() !== "reviews,revokedPackages,revokedReleases" ||
       !rules.revokedReleases.every(sha => /^[a-f0-9]{40}$/.test(sha)) ||
@@ -81,7 +79,23 @@ export function matches(pkg, index) {
   return (index.get(name) ?? []).filter(([, , versions, ranges]) => affected(version, versions, ranges));
 }
 
-export function assess(packages, index, rules = policy, now = Date.now()) {
+const findingKey = (pkg, id) => `${splitPackage(pkg).name} ${id}`;
+
+/**
+ * The HIGH and CRITICAL findings `packages` (an installed build's inventory) already has, by
+ * package name and advisory. Refusing an update for one of these keeps the same exposure and
+ * every other fix out, so assess() reports them without blocking. Malware, unknown
+ * severities and revoked packages are never carried.
+ */
+export function carriedFindings(packages, index) {
+  const known = new Set();
+  for (const [pkg] of packages) {
+    for (const [id, severity] of matches(pkg, index)) if (["HIGH", "CRITICAL"].includes(severity)) known.add(findingKey(pkg, id));
+  }
+  return known;
+}
+
+export function assess(packages, index, rules = policy, now = Date.now(), known = new Set()) {
   const blocked = [], notices = [], repairable = new Set();
   const revoked = new Set(rules.revokedPackages);
   for (const [pkg, integrity] of packages) {
@@ -89,15 +103,16 @@ export function assess(packages, index, rules = policy, now = Date.now()) {
     for (const [id, severity] of matches(pkg, index)) {
       const approved = reviewed(pkg, integrity, id, rules, now);
       if (!approved && canRepair(severity)) repairable.add(pkg);
-      const stop = blocks(severity, approved);
-      (stop ? blocked : notices).push(`${pkg} ${id} (${severity})`);
+      const carried = !approved && known.has(findingKey(pkg, id)) && !blocks(severity, true);
+      const stop = blocks(severity, approved || carried);
+      (stop ? blocked : notices).push(`${pkg} ${id} (${severity}${carried ? ", already installed" : ""})`);
     }
   }
   return { blocked, notices, repairable };
 }
 
-export function requireSafe(packages, index, log = () => {}) {
-  const { blocked, notices } = assess(packages, index);
+export function requireSafe(packages, index, log = () => {}, known = new Set()) {
+  const { blocked, notices } = assess(packages, index, policy, Date.now(), known);
   if (notices.length) log(`Dependency advisories (${notices.length}): ${notices.slice(0, 12).join(", ")}`);
   if (blocked.length) throw hold("dependency_risk", `Dependency review required: ${blocked.slice(0, 12).join(", ")}`);
 }

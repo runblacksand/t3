@@ -176,40 +176,47 @@ export function checkRunnerLaunch(text, file = "packages/ssh/src/tunnel.ts") {
   return text;
 }
 
-// Only the signed December 15 floor uses the eager CLI and the original cloud module.
-const EAGER_CLI_FLOOR = "4486ca2462680419078d820f6ca87bab9561d630";
-
-export const makeRules = ({ updater, build, target }) =>
-  rulesForLayout(updater, build, target === EAGER_CLI_FLOOR);
-
-const rulesForLayout = (updater, build, eager) => [
+export const makeRules = ({ updater, build }) => [
   // --------------------------------------------------- telemetry & cloud --
+  // Anchored where upstream defines telemetry, not where it composes it: server.ts is reshuffled
+  // every few days, these definitions rarely are.
   {
     id: "server/analytics-noop-layer",
-    why: "PostHog batch upload every second, keyed by a hash of your Codex/Claude account id",
-    file: "apps/server/src/server.ts",
+    why: "Posts usage events to ingest.t3.codes every 10 seconds, keyed by a persistent install ID",
+    file: "apps/server/src/telemetry/AnalyticsService.ts",
     edits: [
       {
-        find: "Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),",
+        find: "export const layer = Layer.effect(AnalyticsService, make);\n",
         replace:
-          "Layer.provideMerge(\n    Layer.succeed(\n      AnalyticsService.AnalyticsService,\n      AnalyticsService.AnalyticsService.of({\n" +
-          "        record: () => Effect.succeed(false),\n" +
-          "        flush: Effect.void,\n        recordOwners: () => Effect.void,\n      }),\n    ),\n  ),",
+          "// blacksand: collects nothing, creates no install ID and starts no delivery loop.\n" +
+          "const blacksandOff = resolveTelemetryStatus({ env: {} });\n" +
+          "export const layer = Layer.succeed(\n  AnalyticsService,\n  AnalyticsService.of({\n" +
+          "    status: Effect.succeed(blacksandOff),\n" +
+          "    statusChanges: Stream.concat(Stream.succeed(blacksandOff), Stream.never),\n" +
+          "    record: () => Effect.succeed(false),\n" +
+          "    recordError: () => Effect.succeed(false),\n" +
+          "    setTier: () =>\n      Effect.fail(\n        new TelemetryLockedError({\n" +
+          '          lockedBy: "environment",\n          lockDetail: "T3 Code (blacksand)",\n          effectiveTier: "off",\n        }),\n      ),\n' +
+          "    flush: Effect.void,\n    recordOwners: () => Effect.void,\n    watchOwners: () => Effect.void,\n  }),\n);\n",
+      },
+    ],
+  },
+  {
+    id: "shared/telemetry-tier-off",
+    why: "The one function every telemetry sender and relay trace asks; Settings shows the lock",
+    file: "packages/shared/src/otelEnvironment.ts",
+    edits: [
+      {
+        find: "  if (input.deniedByPolicy !== undefined) {\n    return locked(",
+        replace: '  if (true as boolean) return locked("off", "T3 Code (blacksand)");\n  if (input.deniedByPolicy !== undefined) {\n    return locked(',
       },
     ],
   },
   {
     id: "server/analytics-defaults",
-    why: "Second guard: no PostHog key/host baked in, disabled even if the layer comes back",
+    why: "Last guard: no ingest host baked in, even if the layer comes back",
     file: "apps/server/src/telemetry/AnalyticsService.ts",
-    edits: [
-      { find: /Config\.withDefault\("phc_[A-Za-z0-9]+"\)/, replace: 'Config.withDefault("")' },
-      { find: /Config\.withDefault\("https:\/\/(?:us\.i\.posthog\.com|ingest\.t3\.codes)"\)/, replace: 'Config.withDefault("")' },
-      {
-        find: "  const enabledByDefault = !isCiEnvironment(hostEnvironment);\n",
-        replace: "  const enabledByDefault = false && !isCiEnvironment(hostEnvironment);\n",
-      },
-    ],
+    edits: [{ find: /Config\.withDefault\("https:\/\/ingest\.t3\.codes"\)/, replace: 'Config.withDefault("")' }],
   },
   {
     id: "server/analytics-owner-read-off",
@@ -246,7 +253,7 @@ const rulesForLayout = (updater, build, eager) => [
   {
     id: "server/cloud-public-config-off",
     why: "T3 Connect (relay.t3.codes, Clerk, cloudflared tunnel) gate",
-    file: eager ? "apps/server/src/cloud/publicConfig.ts" : "apps/server/src/cloud/hasCloudPublicConfig.ts",
+    file: "apps/server/src/cloud/hasCloudPublicConfig.ts",
     edits: [
       {
         find: "export const hasCloudPublicConfig = Boolean(",
@@ -299,36 +306,20 @@ const rulesForLayout = (updater, build, eager) => [
       },
     ],
   },
-  // These Vitest stories appeared after 6288. Insert a reserved suffix only
-  // between a reviewed host and its exact port or path. Keep endpoint identities
-  // distinct and let the ordinary host scan catch new URLs, even in these files.
-  ...[
-    ["Authorization", /(?<="http:\/\/(?:192\.168\.1\.90|100\.101\.102\.90)|"(?:http|ws):\/\/192\.168\.1\.77)(?=:3773")/],
-    ["ConnectionLifecycle", /(?<="http:\/\/(?:192\.168\.1\.(?:20|50|51|52|60|61)|100\.101\.102\.(?:20|50)))(?=:3773")/],
-    ["Onboarding", /(?<="http:\/\/192\.168\.1\.(?:40|44|88)|"(?:http|ws):\/\/192\.168\.1\.(?:89|98))(?=:3773")/],
-    ["RpcSession", /(?<="http:\/\/192\.168\.1\.99)(?=:3773")/],
-    ["PullRequests", /(?<="https:\/\/github\.example\.com)(?=\/external\/oss\/pull\/9")/],
-    ["PullRequestsHelper", /(?<="https:\/\/github\.example\.com)(?=\/(?:acme\/web\/pull\/1|external\/oss\/pull\/9)")/, "testkit/story/PullRequests.ts"],
-    ["ServerLifecycle", /(?<="https:\/\/mcp\.linear\.app)(?=\/v[12]")/],
-  ].map(([story, find, file = "stories/" + story + ".story.ts"]) => ({
-    id: "client/story-" + story.toLowerCase(),
-    why: "Keep the client-runtime story's simulated endpoints on reserved names",
-    kind: "rewrite",
-    roots: ["packages/client-runtime"],
-    include: new RegExp("/packages/client-runtime/" + RegExp.escape(file) + "$"),
-    find,
-    replace: ".invalid",
-  })),
   {
-    id: "server/wire-benchmark-tailnet-fixture",
-    why: "Use a reserved hostname of the same byte length for the wire benchmark's mock tailnet endpoint",
-    file: "apps/server/benchmarks/WireTransferBenchmarkLayers.integration.ts",
-    edits: [
-      {
-        find: '              { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },\n',
-        replace: '              { kind: "tailnet" as const, httpBaseUrl: "https://wire.invalid/" },\n',
-      },
-    ],
+    id: "client/no-app-store-lookup",
+    why: "Asks Apple for the mobile app's newest version; no build here includes the mobile app",
+    file: "packages/client-runtime/src/appStore.ts",
+    edits: [{ find: "`https://itunes.apple.com/lookup?bundleId=", replace: "`https://app-store-lookup.invalid/lookup?bundleId=" }],
+  },
+  {
+    id: "source-control/bitbucket-placeholder",
+    why: "Settings' example address, on a reserved name; the host scan stops any other form",
+    kind: "rewrite",
+    roots: ["packages"],
+    include: /\/packages\/source-control-bitbucket-data-center\/src\/shared\/definition\.ts$/,
+    find: /(?<=placeholder: "https:\/\/bitbucket)\.example\.com(?=")/,
+    replace: ".example",
   },
   {
     id: "server/model-manifest-bundled-only",
@@ -373,12 +364,11 @@ const rulesForLayout = (updater, build, eager) => [
         replace: 'import * as Layer from "effect/Layer";\nimport * as HttpClient from "effect/http/HttpClient";\n',
       },
       {
-        find: eager ? "export const cli = makeCli();\n" : "export const makeCli = (options?: {\n",
+        find: "export const makeCli = (options?: {\n",
         replace:
-          (eager ? "export const cli = makeCli();\n\n" : "") +
           "/** blacksand: no HTTP request from this process carries b3, traceparent or tracestate. */\n" +
           "export const blacksandWithoutTraceHeaders = Effect.provideService(HttpClient.TracerPropagationEnabled, false);\n" +
-          (eager ? "" : "\nexport const makeCli = (options?: {\n"),
+          "\nexport const makeCli = (options?: {\n",
       },
       {
         find: "    Effect.provide(layerCliRuntime),\n",
@@ -410,7 +400,7 @@ const rulesForLayout = (updater, build, eager) => [
       },
     ],
   },
-  ...(eager ? [] : [{
+  {
     id: "shared/inline-math-types",
     why: "Describe the inline math node even when the server omits the web parser's type augmentation",
     file: "packages/shared/src/markdownLinks.ts",
@@ -421,35 +411,14 @@ const rulesForLayout = (updater, build, eager) => [
         replace: '  children: ReadonlyArray<PhrasingContent | ElementContent | (Literal & { type: "inlineMath" })>,',
       },
     ],
-  }]),
-  // Remove only these source citations. A URL outside the exact comment still fails the host scan.
-  ...(eager ? [] : [
-    {
-      id: "server/mcp-header-citation",
-      why: "The header encoding spec is a comment, not a runtime destination",
-      file: "apps/server/src/mcp/AcpMcpStdioBridge.ts",
-      edits: [{ find: "\n// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#custom-headers-from-tool-parameters\n", replace: "\n" }],
-    },
-    {
-      id: "server/symbol-table-citation",
-      why: "The bundled symbol table needs no online lookup",
-      file: "apps/server/src/provider/documentTextWorker.ts",
-      edits: [{ find: "\n// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt\n", replace: "\n" }],
-    },
-    {
-      id: "web/symbol-table-citation",
-      why: "The bundled symbol table needs no online lookup",
-      file: "apps/web/src/components/files/extendedDocumentPreview.ts",
-      edits: [{ find: "\n// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt\n", replace: "\n" }],
-    },
-  ]),
+  },
   {
     id: "shared/no-google-favicons",
     why: "Keep linked hostnames out of Google favicon requests",
     file: "packages/shared/src/favicon.ts",
     edits: [
       {
-        find: !eager ? "return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=${encodeURIComponent(`http://${url.hostname}`)}&size=${size}`;" : /return `https:\/\/www\.google\.com\/s2\/favicons\?domain=\$\{[^`]+`;/,
+        find: "return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=${encodeURIComponent(`http://${url.hostname}`)}&size=${size}`;",
         replace: "return null;",
       },
     ],
@@ -663,7 +632,7 @@ const rulesForLayout = (updater, build, eager) => [
         find: 'import * as NpmRelease from "./cloud/npmRelease.ts";\n',
         replace:
           'import * as NpmRelease from "./cloud/npmRelease.ts";\n' +
-          'import { ServerNpmReleaseError as BlacksandNpmReleaseError } from "@t3tools/contracts";\n',
+          'import { ServerNpmReleaseError as BlacksandNpmReleaseError } from "@t3tools/contracts/server";\n',
       },
       {
         find: ").pipe(Layer.provide(NpmRelease.layer));\n",
@@ -1104,17 +1073,7 @@ const rulesForLayout = (updater, build, eager) => [
     id: "client/self-update-blacksand-host-queued",
     why: "A queued host update settles immediately without waiting for a restart",
     file: "packages/client-runtime/src/state/server.ts",
-    edits: eager ? [
-      {
-        find: "        // A track switch's desktop host already on its track's newest build only saved the\n",
-        replace:
-          '        if (result.method === "blacksand-host") {\n' +
-          "          atomRegistry.set(stateAtom, IDLE_SERVER_UPDATE_STATE);\n" +
-          "          return result;\n" +
-          "        }\n\n" +
-          "        // A track switch's desktop host already on its track's newest build only saved the\n",
-      },
-    ] : [
+    edits: [
       {
         find: "    // A track switch's desktop host already on its track's newest build only saved the\n",
         replace: '    if (result.method === "blacksand-host") {\n      yield* setState(IDLE_SERVER_UPDATE_STATE);\n      return result;\n    }\n\n' +
@@ -1333,8 +1292,10 @@ const rulesForLayout = (updater, build, eager) => [
       file: "apps/server/src/peer/handoff/HandoffScratch.ts",
       kind: "transform",
       transform(source, { file }) {
-        if (createHash("sha256").update(source).digest("hex") !==
-            "befc99b6fc2b6bd4521444deea62da423b8afc3134b952eead117629690bda3e") {
+        // Everything below the imports was reviewed, and tar must be the one import by that name.
+        const body = source.slice(source.lastIndexOf("\nimport ")).replace(/^\nimport [^;]*;\n/, "");
+        if (source.split('\nimport * as Tar from "tar";\n').length !== 2 || createHash("sha256").update(body).digest("hex") !==
+            "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2") {
           throw new RuleDrift("Unreviewed tar handoff implementation", { file });
         }
         return source
@@ -1385,7 +1346,7 @@ const rulesForLayout = (updater, build, eager) => [
   {
     id: "server/device-tools-ssh-disabled",
     why: "SSH device host script npm-installs device tools outside the lockfile; disabled in T3 Code (blacksand)",
-    file: "apps/server/src/device/sshDeviceScript.ts",
+    file: "apps/server/src/device/sshDevice.raw.cjs",
     edits: [
       {
         find: "async function install(name, version, entry) {\n",
@@ -1443,7 +1404,7 @@ const rulesForLayout = (updater, build, eager) => [
       },
       ...[
         ["    const headers: Record<string, string> = {\n", "      "],
-        eager ? ["        headers: {\n", "          "] : ["          headers: {\n", "            "],
+        ["          headers: {\n", "            "],
       ].map(([start, indent]) => ({
         find: `${start}${indent}"Cache-Control": cacheControl,\n${indent}...(isHtml ? SPA_FRAME_HEADERS : {}),\n`,
         replace:
@@ -1619,21 +1580,8 @@ const rulesForLayout = (updater, build, eager) => [
         replace: (call) => call,
       },
       // An offline poll can still find a local offer. Downloading it would run a networked build.
-      {
-        find:
-          "    const state = yield* Ref.get(updateStateRef);\n" +
-          '    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {\n' +
-          (eager ? "      yield* downloadAvailableUpdate(false);\n" : '      yield* downloadAvailableUpdate("background");\n') +
-          "    }\n",
-        replace: "",
-      },
-      { find: "  let previousInstallTarget: string | undefined;\n", replace: "" },
-      {
-        find:
-          "      // During the install grace period the old app may still be running.\n" +
-          "      previousInstallTarget = Option.getOrUndefined(notAppliedInstall.version);\n",
-        replace: "",
-      },
+      // Every condition upstream puts before this call may change; the call itself may not run.
+      { find: '    yield* downloadAvailableUpdate("background");\n', replace: "" },
     ],
   },
   {
@@ -1784,24 +1732,13 @@ const rulesForLayout = (updater, build, eager) => [
     },
   },
   {
-    id: "speech/no-server-export",
-    why: "Re-export BlacksandServerEnvironmentHttpApi from @t3tools/contracts",
-    file: "packages/contracts/src/index.ts",
-    edits: [
-      {
-        find: 'export * from "./environmentHttp.ts";\n',
-        replace: 'export * from "./environmentHttp.ts";\n',
-      },
-    ],
-  },
-  {
     id: "speech/no-server",
     why: "Remove voice routes, audio streams, native speech models and cloud speech from the server bundle",
     file: "apps/server/src/server.ts",
     edits: [
       {
-        find: 'import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";\n',
-        replace: 'import { BlacksandServerEnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";\n',
+        find: 'import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";\n',
+        replace: 'import { BlacksandServerEnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";\n',
       },
       {
         find: /^(?:import [^\n]+ from "\.\/speech\/[^"]+";\n)+/m,
@@ -1820,10 +1757,7 @@ const rulesForLayout = (updater, build, eager) => [
     id: "speech/no-worker-cli",
     why: "`t3 __speech-worker` loads native speech code",
     file: "apps/server/src/binCli.ts",
-    edits: eager ? [
-      { find: 'import { speechWorkerCommand } from "./cli/speechWorker.ts";\n', replace: "" },
-      { find: "      speechWorkerCommand,\n", replace: "" },
-    ] : [
+    edits: [
       { find: 'import type { speechWorkerCommand } from "./cli/speechWorker.ts";\n', replace: "" },
       { find: "  | typeof speechWorkerCommand\n", replace: "" },
       {
@@ -1851,6 +1785,17 @@ const rulesForLayout = (updater, build, eager) => [
           '    const { runNativeSpeechWorker } = await import("./speech/native.ts");\n' +
           "    await runNativeSpeechWorker(mode, process.argv[4]);\n",
         replace: "",
+      },
+    ],
+  },
+  {
+    id: "speech/no-embedded-scripts",
+    why: "The server bundle embeds every *.raw.* file, imported or not, including the native speech loaders",
+    file: "apps/server/vite.config.ts",
+    edits: [
+      {
+        find: '  NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })\n',
+        replace: '  NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })\n    .filter((file) => !/^speech[\\\\/]/.test(file))\n',
       },
     ],
   },
@@ -2354,16 +2299,16 @@ const rulesForLayout = (updater, build, eager) => [
         find:
           "    let activeObservation: AntigravityActiveObservation | undefined;\n" +
           "    const resolveMaintenance = Effect.gen(function* () {\n" +
-          (eager ? "      const state = yield* managedRuntimeState;\n" : "      const initial = yield* managedRuntimeState;\n") +
-          (eager ? "      if (state === undefined) return manualAntigravityMaintenance;\n" : "      if (initial === undefined) return manualAntigravityMaintenance;\n") +
+          "      const initial = yield* managedRuntimeState;\n" +
+          "      if (initial === undefined) return manualAntigravityMaintenance;\n" +
           "      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.\n" +
           "      if (!settings.enabled) {\n" +
-          (eager ? "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" : "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n") +
+          "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n" +
           "      }\n" +
           "      const resolved = yield* installation\n" +
           "        .resolve(settings.binaryPath, processEnvironment)\n" +
           "        .pipe(Effect.option);\n" +
-          (eager ? "" : "      // Resolving re-reads active.json and can refresh the managed installation state.\n      const state = (yield* managedRuntimeState) ?? initial;\n") +
+          "      // Resolving re-reads active.json and can refresh the managed installation state.\n      const state = (yield* managedRuntimeState) ?? initial;\n" +
           "      if (Option.isSome(resolved)) {\n" +
           "        if (resolved.value.source === \"path\") {\n",
         replace:
@@ -2389,19 +2334,18 @@ const rulesForLayout = (updater, build, eager) => [
           "      const rawState = yield* managedRuntimeState;\n" +
           "      if (rawState === undefined) return manualAntigravityMaintenance;\n" +
           "      const checksEnabled = yield* updateChecksEnabled;\n" +
-          (eager ? "      const state = checksEnabled\n" : "      const initial = checksEnabled\n") +
+          "      const initial = checksEnabled\n" +
           "        ? rawState\n" +
           "        : (blacksandManagedState(rawState, yield* blacksandEligibleLocalVersion) ?? rawState);\n" +
           "      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.\n" +
           "      if (!settings.enabled) {\n" +
-          (eager ? "        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);\n" : "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n") +
+          "        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);\n" +
           "      }\n" +
           "      const resolved = yield* installation\n" +
           "        .resolve(settings.binaryPath, processEnvironment)\n" +
           "        .pipe(Effect.option);\n" +
-          (eager ? "" :
-            "      const refreshed = (yield* managedRuntimeState) ?? rawState;\n" +
-            "      const state = checksEnabled ? refreshed : (blacksandManagedState(refreshed, yield* blacksandEligibleLocalVersion) ?? refreshed);\n") +
+          "      const refreshed = (yield* managedRuntimeState) ?? rawState;\n" +
+          "      const state = checksEnabled ? refreshed : (blacksandManagedState(refreshed, yield* blacksandEligibleLocalVersion) ?? refreshed);\n" +
           "      if (Option.isSome(resolved)) {\n" +
           "        if (resolved.value.source === \"path\") {\n",
       },

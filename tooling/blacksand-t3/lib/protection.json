@@ -16,8 +16,7 @@
         "app-builder-lib@26.16.1": {
           "integrity": "sha512-FhaO6YOup01ZfQW0Z6gt3AyukJjv1gW4uFK47jTgwcHZKqyN/fSlK2LqPf9tAeZYLP2bRJLDzeOkRImsw2X4Pg==",
           "range": "^7.5.7",
-          "serverTarPatch": "d903220821135ea7603c2e0c6f317884910f1501a3605050867d1c38148b4dcb",
-          "existingPatch": "a779a79aad4c819f2b159aaaf78a5c932523429d766c60d8a1de62635e749a6a"
+          "existingPatch": "c21e83315cd3cbd425c1a2a66acacd8c167820aad385253976c74e096a3f5c01"
         },
         "node-gyp@12.4.0": {
           "integrity": "sha512-OMcPNvqTCFUnNaBlmdgq+lfNqY7gTiSmNRDjY3uAXRyudeKZEZxu3CLtjMQrx4zZxCX2b/mpNqTtwuCJgXhHkw==",
@@ -31,8 +30,56 @@
         }
       },
       "expires": "2027-01-18T00:00:00Z",
-      "reason": "No safe 7.x. Adapt streaming extraction and callbacks in the two legacy consumers. The server pin requires the reviewed HandoffScratch adapter. Both app-builder-lib patches only change NSIS.",
+      "reason": "No safe 7.x. Adapt streaming extraction and callbacks in the two legacy consumers. The server pin requires the reviewed HandoffScratch adapter. Upstream's app-builder-lib patch, as of nightly 6670, only changes the Windows NSIS target and its templates.",
       "evidence": "Verified SLSA v1 from .github/workflows/release.yml at refs/tags/v8.1.9, https://github.com/isaacs/node-tar/actions/runs/49604363646/attempts/1"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "@anthropic-ai/sdk@0.129.0",
+      "integrity": "sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "Moved from a maintainer's npm account to trusted publishing.",
+      "evidence": "Sigstore signature and SLSA v1 provenance verified with cosign against https://github.com/anthropics/anthropic-sdk-typescript/.github/workflows/create-releases.yml at commit bf2058689f845dfb10e59bd9ebeb5cb4e9318a9d; tarball SHA-512 matches"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "agent-base@9.0.0",
+      "integrity": "sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "Moved from tootallnate's npm account to trusted publishing.",
+      "evidence": "Sigstore signature and SLSA v1 provenance verified with cosign against https://github.com/TooTallNate/proxy-agents/.github/workflows/release.yml at commit af317e080c20d64fa76f93c741026ca7eaa9a31e; tarball SHA-512 matches"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "hosted-git-info@9.0.3",
+      "integrity": "sha512-Hc+ghLoSt6QaYZUv0WBiIvmMDZuZZ7oaDvdH8MbfOO4lOsxdXLEvuC6ePoGs9H1X9oCLyq6+NVN0MKqD+ydxyg==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "Moved from npm staff accounts to trusted publishing.",
+      "evidence": "Sigstore signature and SLSA v1 provenance verified with cosign against https://github.com/npm/hosted-git-info/.github/workflows/release-integration.yml at commit 8f9bdaf5db3f863ee08749e5a8d79c904accf44d; tarball SHA-512 matches; the same workflow signed 9.0.0 to 10.1.1"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "http-proxy-agent@9.1.0",
+      "integrity": "sha512-2NxoveTT58mjYT4n3RPTEfCZGLMbidoO8XEieXfpSYxu+PQJ1qpx4ypwH6N+uF9twBPIvRRgvkvW5HUTYWENig==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "Moved from tootallnate's npm account to trusted publishing.",
+      "evidence": "Sigstore signature and SLSA v1 provenance verified with cosign against https://github.com/TooTallNate/proxy-agents/.github/workflows/release.yml at commit b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16; tarball SHA-512 matches"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "https-proxy-agent@9.1.0",
+      "integrity": "sha512-ag87y7cJJ9/3+GxFr8Oy4O5faDsGRGnBGsJj/YjOSsSx/5eadKLYTMPlzuR6obgoCDDm0abAAZitXXQkMOPSpA==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "Moved from tootallnate's npm account to trusted publishing.",
+      "evidence": "Sigstore signature and SLSA v1 provenance verified with cosign against https://github.com/TooTallNate/proxy-agents/.github/workflows/release.yml at commit b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16; tarball SHA-512 matches"
+    },
+    {
+      "scope": "publisher",
+      "pkg": "node-fetch@3.3.2",
+      "integrity": "sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==",
+      "expires": "2027-01-22T00:00:00Z",
+      "reason": "The project moved from bitinn/node-fetch to its own organization; 2.x still names the old repository.",
+      "evidence": "No provenance. Published 2023-07-25 by node-fetch-bot, which also published 2.7.0; no install scripts"
     }
   ]
 }

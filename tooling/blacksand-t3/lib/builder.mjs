@@ -101,7 +101,7 @@ function extractFromVerifiedGit(root, verifiedHead, dest) {
  * immutable object store (`git archive <verifiedHead>`) so nothing edited on
  * disk after verification can enter the builder snapshot.
  */
-export function snapshotArchive({ root = ROOT, sha = null, verifiedHead = null, advisories = null, repairs = [] } = {}) {
+export function snapshotArchive({ root = ROOT, sha = null, verifiedHead = null, advisories = null, repairs = [], known = [] } = {}) {
   const extra = fs.mkdtempSync(path.join(os.tmpdir(), "blacksand-snapshot-"));
   try {
     const component = path.join(extra, SNAPSHOT_COMPONENT);
@@ -149,7 +149,7 @@ export function snapshotArchive({ root = ROOT, sha = null, verifiedHead = null, 
     const policyMode = pinnedBy ? "pinned" : floatingBy ? "floating" : null;
 
     fs.writeFileSync(path.join(extra, "package.json"), '{"type":"module"}\n');
-    fs.writeFileSync(path.join(component, SNAPSHOT_FILE), `${JSON.stringify({ sha, ...(advisories && { advisories: digest(advisories), repairs }), pin: pin === null ? null : digest(pin), pinnedBy, policyMode })}\n`);
+    fs.writeFileSync(path.join(component, SNAPSHOT_FILE), `${JSON.stringify({ sha, ...(advisories && { advisories: digest(advisories), repairs, known: [...known] }), pin: pin === null ? null : digest(pin), pinnedBy, policyMode })}\n`);
     const tar = spawnSync("tar", ["-C", extra, "-cf", "-", "."], { maxBuffer: 64 << 20 });
     if (tar.status !== 0) throw new Error(`couldn't package bin/, lib/ and pin.json: ${tar.stderr}`);
     return tar.stdout;
@@ -174,8 +174,8 @@ export function verifySnapshot({ root = ROOT, sha = null, advisories = null } = 
   return snapshot;
 }
 
-function syncCode(sha, verifiedHead, advisories, repairs) {
-  const archive = snapshotArchive({ sha, verifiedHead, advisories, repairs });
+function syncCode(sha, verifiedHead, advisories, repairs, known) {
+  const archive = snapshotArchive({ sha, verifiedHead, advisories, repairs, known });
   const install = 'rm -rf "$1/code.new" && mkdir -p "$1/code.new" "$1/tmp" && tar -C "$1/code.new" -xf - && rm -rf "$1/code" && mv "$1/code.new" "$1/code"';
   const result = asBuilder(["/bin/sh", "-c", install, "sh", BUILDER_HOME], { input: archive });
   if (result.status !== 0) throw new Error(`couldn't copy the code to ${BUILDER_USER}: ${result.stderr}`);
@@ -196,7 +196,7 @@ let builderLockDepth = 0;
  * installations so no two processes can clobber `_blacksand-build`'s `code/`,
  * `work/`, or `out/` concurrently.
  */
-export async function runAsBuilder(args, { onEvent = () => {}, verifiedHead = null, advisories = null, repairs = [] } = {}) {
+export async function runAsBuilder(args, { onEvent = () => {}, verifiedHead = null, advisories = null, repairs = [], known = [] } = {}) {
   let releaseBuilderLock = null;
   if (builderLockDepth === 0) {
     const lockDir = path.dirname(BUILDER_LOCK);
@@ -209,7 +209,7 @@ export async function runAsBuilder(args, { onEvent = () => {}, verifiedHead = nu
   builderLockDepth++;
   try {
     const ref = args.includes("--ref") ? args[args.indexOf("--ref") + 1] : null;
-    syncCode(/^[0-9a-f]{40}$/.test(ref ?? "") ? ref : null, verifiedHead, advisories, repairs);
+    syncCode(/^[0-9a-f]{40}$/.test(ref ?? "") ? ref : null, verifiedHead, advisories, repairs, known);
     const env = {
       PATH: builderPath(),
       HOME: BUILDER_HOME,

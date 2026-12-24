@@ -11,6 +11,7 @@ when it isn't Apache-2.0. Blacksand's files are Copyright 2026 SRA Syndicate LLC
 | `tooling/blacksand-t3/lib/files/migrations/node-pre-gyp-tar8.patch` | Blacksand's patch to @mapbox/node-pre-gyp 2.0.3; its context and removed lines are node-pre-gyp's | Blacksand's lines MIT ([LICENSE-MIT](LICENSE-MIT)); node-pre-gyp's lines BSD-3-Clause ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#mapboxnode-pre-gyp)) |
 | `tooling/blacksand-t3/test/fixtures/sharp-0.35.5/LICENSE`, `operation.cjs.gz`, `operation.mjs.gz` | sharp 0.35.5's own files, byte for byte, from its npm tarball | Apache-2.0, sharp's (its `LICENSE`, kept beside them) |
 | `tooling/blacksand-t3/test/fixtures/upstream-pnpm-lock-84537c4d.yaml.gz` | T3 Code's `pnpm-lock.yaml` at one upstream commit, byte for byte | MIT, T3 Tools Inc.'s ([NOTICE](NOTICE)) |
+| `tooling/blacksand-t3/test/fixtures/upstream-HandoffScratch-283517ff.ts.gz` | T3 Code's `HandoffScratch.ts` at one upstream commit, byte for byte | MIT, T3 Tools Inc.'s ([NOTICE](NOTICE)) |
 | `LICENSE` | The Apache License, Version 2.0, byte for byte | its own terms |
 | `LICENSE-MIT`, `NOTICE` | The MIT licence texts for Blacksand's MIT files and for T3 Code, kept as they were | their own terms |
 | `THIRD_PARTY_NOTICES.md` | The notices of the third-party code quoted above | their own terms |

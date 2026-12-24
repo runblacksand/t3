@@ -51,7 +51,7 @@ Update failures classify strictly into five routing classes:
 | `wait` | Dependency or release younger than 24 h (`not_before` timestamp) | No (silent automatic retry after window) |
 | `retry` | Transient network, registry, or rate-limit failure | No (silent backoff; never cached as permanent failure) |
 | `owner` | Local machine issue (missing signing identity, clock skew, dirty/unverified clone, unisolated build) | No (local recovery action) |
-| `maintainer` | Security escalation (forbidden endpoint, tripwire egress, unfamiliar outbound host, integrity substitution, unknown publish time, upstream tag rewrite) | Never (human maintainer investigation + hardware-signed PR) |
+| `maintainer` | Security escalation (forbidden endpoint, tripwire egress, unfamiliar outbound host no broken rule explains, integrity substitution, unknown publish time, upstream tag rewrite) | Never (human maintainer investigation + hardware-signed PR) |
 
 For `fix`-class drift, the updater writes a content-addressed drift capsule (`blacksand.drift/0.1`, id `dr_<26-char lowercase RFC 4648 base32>`) into owner-only shared state (`~/.blacksand/t3/state/drift/`) separating trusted `host` metadata from `tainted: true` `guest` evidence (upstream diffs, commit titles, compiler diagnostics) with byte caps (`L0: 0 B`, `L1: 2 KiB`, `L2: 8 KiB`, `L3: 64 KiB`). The optional, fail-open sidebar UI feature renders ready builds in theme green and `fix`-class holds in amber; clicking the amber button opens a confirmation popover that creates a new worktree off freshly fetched `origin/main` (the dev checkout's local `main` can lag; offline, it falls back to local `main` and the skill's `policyHead` ancestor check catches the stale base) and prefills a lean L0 prompt invoking `.agents/skills/t3-rule-drift/SKILL.md`.
 
@@ -59,6 +59,25 @@ For `fix`-class drift, the updater writes a content-addressed drift capsule (`bl
 
 - Provider CLI version advisories are checked locally by the updater against the npm registry under a 4 h release-age and tarball integrity gate capped at `dist-tags.latest` (configurable via `BLACKSAND_T3_PROVIDER_MIN_AGE_HOURS`, decoupled from the 24 h gate enforced on T3 Code itself), written to `provider-versions.json` (and shared read-only with agent accounts), so the server never phones home on boot. (Note: for non-`pnpm-global` provider installers such as vendor self-updaters, the 4 h gate governs update advisories rather than pinning the external installer.)
 - Headless hosts (`--role host`) accept canonical target version hints inside `update-requests/` markers (still re-verifying every local gate independently) and publish read-only `host-status.json` surfaced via server capabilities.
+
+### 5. Amendment (2026-12-23): holds that protect nothing
+
+From December 19 to 23 every nightly was held, first for hosts in code comments, Storybook
+files and code a broken rule should have removed, then for advisories the installed build
+already had. Neither kind of hold made the machine safer, and the first hid the rule-fix
+handoff. The owner approved two changes:
+
+- **Hosts a broken rule explains.** When strict rules break, unfamiliar hosts that appear only
+  in the broken rules' own files leave the hold in `fix`, with the hosts listed. Any other
+  unfamiliar host, or any with every rule applied, is still `maintainer`. This narrows item 4
+  of the context: an agent may fix the rule, and never the allowlist. The host scan runs again
+  on the fixed source, and its rules are unchanged.
+- **Advisories already installed.** A high or critical advisory blocks an update only when the
+  installed build doesn't have it in the same package. Malware, unknown severity and revocations
+  always block, and a first install has no baseline, so it stays strict.
+
+Unfamiliar hosts in comment-only lines, stories, testkits and benchmarks are rewritten to dead
+`.invalid` names before the scan, instead of by one rule for each URL.
 
 ## Consequences
 

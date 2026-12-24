@@ -75,6 +75,70 @@ test("checks every parent in a diamond and reports a chain to the blocked versio
   await assert.rejects(planRepairs(base, stillBad, opts), /No verified compatible fix/);
 });
 
+test("a repair may let pnpm merge an auto-installed peer into another locked version, and nothing else disappear", async () => {
+  const sdk = "sha512-CCCC", newer = "sha512-DDDD";
+  const lock = (direct = "") => `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      agent:
+        specifier: ^1.0.0
+        version: 1.0.0(sdk@1.0.0)
+      demo:
+        specifier: ^1.0.0
+        version: 1.0.0
+      pi:
+        specifier: ^1.0.0
+        version: 1.0.0
+${direct}packages:
+  agent@1.0.0:
+    resolution: {integrity: ${old}}
+  demo@1.0.0:
+    resolution: {integrity: ${old}}
+  pi@1.0.0:
+    resolution: {integrity: ${old}}
+  child@1.0.0:
+    resolution: {integrity: ${old}}
+  sdk@1.0.0:
+    resolution: {integrity: ${sdk}}
+  sdk@1.5.0:
+    resolution: {integrity: ${newer}}
+snapshots:
+  agent@1.0.0(sdk@1.0.0):
+    dependencies:
+      sdk: 1.0.0
+  demo@1.0.0: {}
+  pi@1.0.0:
+    dependencies:
+      sdk: 1.5.0
+  child@1.0.0: {}
+  sdk@1.0.0:
+    dependencies:
+      child: 1.0.0
+  sdk@1.5.0: {}
+`;
+  const meta = (agent) => name => name === "demo" ? registry()("demo") : ({
+    agent: { versions: { "1.0.0": { dist: { integrity: old }, ...agent } } },
+    pi: { versions: { "1.0.0": { dist: { integrity: old }, dependencies: { sdk: "1.5.0" } } } },
+    sdk: { versions: { "1.0.0": { dist: { integrity: sdk }, dependencies: { child: "1.0.0" } }, "1.5.0": { dist: { integrity: newer } } } },
+  })[name];
+  const plan = (agent, text = lock(), index = feed()) => planRepairs(text, index, { meta: meta(agent), now });
+  const peer = { peerDependencies: { sdk: ">=1.0.0" } };
+  const { expected, repairs, prunable } = await plan(peer);
+  assert.deepEqual([...prunable].sort(), ["child@1.0.0", "sdk@1.0.0"], "the merged peer and what only it needed");
+  const rows = [["agent@1.0.0", old], ["demo@1.0.1", fixed], ["pi@1.0.0", old], ["sdk@1.5.0", newer]];
+  validateInventory(rows, expected, repairs, prunable);
+  assert.throws(() => validateInventory(rows.slice(0, 3), expected, repairs, prunable), /mismatch for sdk@1.5.0/);
+  assert.throws(() => validateInventory([...rows, ["sdk@1.0.0", fixed]], expected, repairs, prunable), /mismatch for sdk@1.0.0/);
+
+  for (const agent of [{ peerDependencies: { sdk: "1.0.0" } }, { dependencies: { sdk: ">=1.0.0" } }, { ...peer, optionalDependencies: { sdk: ">=1.0.0" } }, { ...peer, dist: { integrity: fixed } }]) {
+    assert.equal((await plan(agent)).prunable.size, 0, JSON.stringify(agent));
+  }
+  const direct = lock("      sdk:\n        specifier: ^1.0.0\n        version: 1.0.0\n");
+  assert.equal((await plan(peer, direct)).prunable.size, 0, "a direct dependency stays");
+  assert.equal((await plan(peer, lock(), new Map())).prunable, undefined, "nothing is resolved again without a repair");
+});
+
 test("a high exception requires evidence, scope, version, bytes and a live expiry", () => {
   const review = { pkg, integrity: old, scope: id, reason: "not applicable", expires: new Date(now + 1000).toISOString() };
   const parse = r => parsePolicy(JSON.stringify({ reviews: [r], revokedPackages: [], revokedReleases: [] }));

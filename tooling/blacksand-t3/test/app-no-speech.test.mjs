@@ -58,6 +58,22 @@ test("the packager stages no native speech package, and the build refuses a stag
   for (const needle of ["api.x.ai/v1/stt", "openrouter.ai/api/v1/audio", "libtranscribe"]) assert.ok(forbiddenInBuild.includes(needle), needle);
 });
 
+test("the server bundle embeds no speech script, and every other one stays", () => {
+  const rule = byId.get("speech/no-embedded-scripts");
+  const file = "apps/server/vite.config.ts";
+  const glob = '  NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })\n';
+  const root = tree({ [file]: glob });
+  assert.deepEqual(applyRules(root, [rule]), []);
+  const out = fs.readFileSync(path.join(root, file), "utf8");
+  const found = ["speech/loadSpeech.raw.mjs", "speech\\cleanup\\inference.raw.cjs", "device/sshDevice.raw.cjs", "preview/speech.raw.js"];
+  const kept = new Function("NodeFS", "sourceDir", "return " + out.trim())({ globSync: () => found }, "src");
+  assert.deepEqual(kept, ["device/sshDevice.raw.cjs", "preview/speech.raw.js"]);
+  fs.rmSync(root, { recursive: true });
+  const moved = tree({ [file]: glob.replace("raw.", "asset.") });
+  assert.equal(applyRules(moved, [rule]).length, 1);
+  fs.rmSync(moved, { recursive: true });
+});
+
 test("the Mac package stages no Apple Speech helper, and a script without it is drift", () => {
   const rule = byId.get("speech/no-apple-speech-helper");
   const file = "scripts/build-desktop-artifact.ts";

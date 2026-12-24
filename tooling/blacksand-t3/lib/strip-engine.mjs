@@ -453,17 +453,12 @@ export function hostsIn(text) {
   return found;
 }
 
-/**
- * Every hostname or IP address written as a URL in the source under `dirs`
- * (relative to `root`), mapped to where it first appears. Tests, fixtures and
- * docs are skipped: they never reach the app. A symlink is read only when it
- * stays inside `root`.
- */
-export function findHosts(root, dirs) {
-  const hosts = new Map();
+const HOST_SKIP_DIR = /^(node_modules|dist|dist-electron|build|test|tests|__tests__|fixtures|__fixtures__)$|-testing$/;
+const HOST_SKIP_FILE = /\.(test|spec|testkit|bench)\.|\.(md|snap)$/;
+
+/** Every file the host scan reads under `dirs`, as { full, relative, link }. */
+function* hostFiles(root, dirs) {
   const base = fs.realpathSync(root);
-  const skipDir = /^(node_modules|dist|dist-electron|build|test|tests|__tests__|fixtures|__fixtures__)$|-testing$/;
-  const skipFile = /\.(test|spec|testkit|bench)\.|\.(md|snap)$/;
   /** A symlinked file is read only when it resolves to a file inside the root; symlinked folders never. */
   const readableLink = (full) => {
     try {
@@ -473,24 +468,79 @@ export function findHosts(root, dirs) {
       return false;
     }
   };
-  const walk = (dir) => {
+  const walk = function* (dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isSymbolicLink() && !readableLink(full)) continue;
+      const link = entry.isSymbolicLink();
+      if (link && !readableLink(full)) continue;
       if (entry.isDirectory()) {
-        if (!skipDir.test(entry.name)) walk(full);
-      } else if (/\.(ts|tsx|m?js|cjs|json|html)$/.test(entry.name) && !skipFile.test(entry.name)) {
-        const text = fs.readFileSync(full, "utf8");
-        for (const { host, index } of hostsIn(text)) {
-          if (hosts.has(host)) continue;
-          const line = text.slice(0, index).split("\n").length;
-          hosts.set(host, `${path.relative(root, full)}:${line}`);
-        }
+        if (!HOST_SKIP_DIR.test(entry.name)) yield* walk(full);
+      } else if (/\.(ts|tsx|m?js|cjs|json|html)$/.test(entry.name) && !HOST_SKIP_FILE.test(entry.name)) {
+        yield { full, relative: path.relative(root, full), link };
       }
     }
   };
-  for (const dir of dirs) walk(path.join(root, dir));
+  for (const dir of dirs) yield* walk(path.join(root, dir));
+}
+
+/**
+ * Every hostname or IP address written as a URL in the source under `dirs`
+ * (relative to `root`), mapped to where it first appears. Tests, fixtures and
+ * docs are skipped: they never reach the app. A symlink is read only when it
+ * stays inside `root`.
+ */
+export function findHosts(root, dirs) {
+  const hosts = new Map();
+  for (const { host, file, line } of findHostSites(root, dirs)) if (!hosts.has(host)) hosts.set(host, `${file}:${line}`);
   return hosts;
+}
+
+/** Every place findHosts reads a host, as { host, file, line }. */
+export function findHostSites(root, dirs) {
+  const sites = [];
+  for (const { full, relative } of hostFiles(root, dirs)) {
+    const text = fs.readFileSync(full, "utf8");
+    for (const { host, index } of hostsIn(text)) sites.push({ host, file: relative, line: text.slice(0, index).split("\n").length });
+  }
+  return sites;
+}
+
+/** Folders upstream keeps beside shipped source for stories, test data and benchmarks. */
+const UNSHIPPED = /(?:^|\/)(?:stories|testkit|testFixtures|benchmarks)\//;
+
+/**
+ * Points unfamiliar hosts in text that isn't code the app runs (comment-only lines, and
+ * stories, testkits and benchmarks) at a name under .invalid, which never resolves. This
+ * changes the source that is built, not what the host scan accepts: the scan reads the same
+ * files afterwards and still stops on any unfamiliar host left. A wrong guess here (code on a
+ * line that looks like a comment, or a story the app imports) ships a dead address, never a
+ * live one. Returns the rewritten URLs as { host, where }.
+ */
+export function defuseHosts(root, dirs, unfamiliar) {
+  const found = [];
+  for (const { full, relative, link } of hostFiles(root, dirs)) {
+    if (link) continue;
+    const text = readSafe(full);
+    const everywhere = UNSHIPPED.test(relative);
+    const lines = text.split("\n");
+    let changed = false;
+    lines.forEach((line, index) => {
+      if (!line.includes("://") || !(everywhere || COMMENT_LINE.test(line))) return;
+      const next = line.replace(URL_LITERAL, (url, scheme, authority) => {
+        const host = urlHost(scheme, authority);
+        if (!host || !unfamiliar(host)) return url;
+        found.push({ host, where: `${relative}:${index + 1}` });
+        const [, name, port = ""] = /^(.*?)(:\d+)?$/.exec(authority);
+        const dead = urlHost(scheme, `${name}.invalid${port}`);
+        return dead?.endsWith(".invalid") ? `${scheme}://${name}.invalid${port}` : `${scheme}://defused.invalid`;
+      });
+      if (next === line) return;
+      lines[index] = next;
+      changed = true;
+    });
+    if (changed) writeSafe(full, lines.join("\n"));
+  }
+  return found;
 }
 
 // ------------------------------------------------------ forbidden strings --

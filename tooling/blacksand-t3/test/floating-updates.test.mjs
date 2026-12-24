@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { validatePin as validatePinTs, channelEntry as channelEntryTs, pinReleaseOf as pinReleaseOfTs } from "../../../src/trust/pin.ts";
-import { UnfamiliarHostsError, checkSourceHosts, knownHosts } from "../lib/build.mjs";
+import { StrictDrift, UnfamiliarHostsError, checkSourceHosts, knownHosts, routeStrictFailure } from "../lib/build.mjs";
 import {
   DRIFT_ID_PATTERN,
   DRIFT_SCHEMA,
@@ -150,6 +150,30 @@ test("blocking source host allowlist passes known/reserved hosts and escalates u
     assert.deepEqual(caught.hosts.map((h) => h.host), ["telemetry.sneaky-vendor.io"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a host explained by a broken rule keeps the hold a rule fix; any other host makes it a security review", () => {
+  const strict = [{ id: "a/telemetry", file: "apps/server/src/T.ts" }, { id: "a/absent", file: null }];
+  const drift = () => new StrictDrift("1 strict rule(s) no longer match", { features: [] }, { ruleIds: ["a/telemetry"] });
+  const hosts = [{ host: "ingest.dev", where: "apps/server/src/T.ts:9" }];
+  const at = (host, file) => ({ host, file, line: 9 });
+  const route = (sites, found = hosts) => routeStrictFailure(drift(), strict, found, sites);
+
+  const plain = route([], []);
+  assert.deepEqual([plain.needs, plain.reasonClass, plain.gates], ["fix", "strict_rule_drift", undefined]);
+
+  const fix = route([at("ingest.dev", "apps/server/src/T.ts"), at("github.com", "apps/web/src/a.ts")]);
+  assert.deepEqual([fix.needs, fix.reasonClass, fix.gates.sourceHosts], ["fix", "strict_rule_drift", "failed"]);
+  assert.deepEqual(fix.hosts, hosts);
+  assert.match(fix.message, /still name ingest\.dev \(apps\/server\/src\/T\.ts:9\)/);
+
+  // The same host anywhere else, or a second host no broken rule's file holds.
+  const elsewhere = route([at("ingest.dev", "apps/server/src/T.ts"), at("ingest.dev", "apps/web/src/b.ts")]);
+  const second = route([at("ingest.dev", "apps/server/src/T.ts"), at("other.dev", "apps/web/src/b.ts")], [...hosts, { host: "other.dev", where: "apps/web/src/b.ts:9" }]);
+  for (const held of [elsewhere, second]) {
+    assert.ok(held instanceof UnfamiliarHostsError);
+    assert.deepEqual([held.needs, held.reasonClass, held.ruleIds, held.gates.sourceHosts], ["maintainer", "unfamiliar_host", ["a/telemetry"], "failed"]);
   }
 });
 

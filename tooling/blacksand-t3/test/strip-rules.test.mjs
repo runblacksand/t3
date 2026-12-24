@@ -5,14 +5,14 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gunzipSync } from "node:zlib";
 
-import { checkSourceHosts } from "../lib/build.mjs";
+import { checkSourceHosts, isReservedHost } from "../lib/build.mjs";
 import { featureIndex } from "../lib/features.mjs";
 import { makeRules } from "../lib/rules.mjs";
-import { applyRules, findAbsentViolations } from "../lib/strip-engine.mjs";
+import { applyRules, defuseHosts, findAbsentViolations } from "../lib/strip-engine.mjs";
 
-// These fixtures cover the eager CLI and boolean download API at the signed floor.
-const rules = makeRules({ target: "4486ca2462680419078d820f6ca87bab9561d630", updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
+const rules = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
 const byId = new Map(rules.map((rule) => [rule.id, rule]));
 const index = featureIndex(rules);
 
@@ -149,63 +149,44 @@ test("packages/tailscale never mutates Tailscale Serve configuration", () => {
   assert.equal(index.get("server/no-tailscale-serve-config"), undefined);
 });
 
-test("only reviewed client story URLs get reserved names and the host scan still blocks changes", (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-story-"));
+test("unfamiliar hosts in comments and unshipped files are made dead, and the host scan still stops live ones", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-defuse-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const client = path.join(root, "packages/client-runtime");
-  for (const dir of ["apps/web", "apps/server", "apps/desktop", "packages/client-runtime/src"]) {
-    fs.mkdirSync(path.join(root, dir), { recursive: true });
-  }
-  const fixes = rules.filter((rule) => rule.id.startsWith("client/story-"));
-  const strip = () => assert.deepEqual(quiet(() => applyRules(root, fixes)), []);
-  strip(); // The signed floor predates these stories.
-  const examples = {
-    Authorization: ["http://100.101.102.90:3773", "ws://192.168.1.77:3773"],
-    ConnectionLifecycle: ["http://192.168.1.50:3773", "http://100.101.102.50:3773"],
-    Onboarding: ["http://192.168.1.40:3773", "ws://192.168.1.98:3773"],
-    RpcSession: ["http://192.168.1.99:3773"],
-    PullRequests: ["https://github.example.com/external/oss/pull/9"],
-    PullRequestsHelper: ["https://github.example.com/acme/web/pull/1", "https://github.example.com/external/oss/pull/9"],
-    ServerLifecycle: ["https://mcp.linear.app/v1", "https://mcp.linear.app/v2"],
+  const dirs = ["apps/desktop", "apps/server", "apps/web", "packages"];
+  const known = new Set(["github.com"]);
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
   };
-  fs.mkdirSync(path.join(client, "stories"));
-  fs.mkdirSync(path.join(client, "testkit/story"), { recursive: true });
-  const helper = path.join(client, "testkit/story/PullRequests.ts");
-  const file = (name) => name === "PullRequestsHelper" ? helper : path.join(client, "stories", name + ".story.ts");
-  for (const [name, urls] of Object.entries(examples)) fs.writeFileSync(file(name), JSON.stringify(urls));
-  strip();
-  for (const [name, urls] of Object.entries(examples)) {
-    const expected = urls.map((url) => url.replace(new URL(url).hostname, new URL(url).hostname + ".invalid"));
-    assert.deepEqual(JSON.parse(fs.readFileSync(file(name), "utf8")), expected);
-  }
-  assert.deepEqual(checkSourceHosts(root, new Set()), []);
-  const changed = '"https://github.example.com/acme/web/pull/10"';
-  fs.writeFileSync(helper, changed);
-  fs.writeFileSync(file("PullRequests"), '"https://github.example.com/acme/web/pull/1"');
-  fs.writeFileSync(file("ServerLifecycle"), '["https://mcp.linear.app/v3","https://other.dev/v1"]');
-  fs.writeFileSync(file("Other"), '"https://github.example.com/external/oss/pull/9"');
-  fs.writeFileSync(path.join(client, "src", "RpcSession.story.ts"), '"http://192.168.1.99:3773"');
-  strip();
-  assert.equal(fs.readFileSync(helper, "utf8"), changed);
-  assert.equal(fs.readFileSync(file("PullRequests"), "utf8"), '"https://github.example.com/acme/web/pull/1"');
-  assert.throws(() => checkSourceHosts(root, new Set()), (error) => {
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const defuse = () => defuseHosts(root, dirs, (host) => !isReservedHost(host) && !known.has(host));
+  for (const dir of dirs) fs.mkdirSync(path.join(root, dir), { recursive: true });
+
+  write("packages/shared/src/rtf.ts", "// https://www.unicode.org/symbol.txt\n * see https://spec.dev/a and https://github.com/b\nconst a = 1;\n");
+  write("packages/client-runtime/stories/Any.story.ts", 'const lan = "http://192.168.1.62:3773";\nconst v6 = "http://[fd00::1]:80/x";\nconst t = `https://${id}.other.dev/y`;\n');
+  write("packages/client-runtime/testkit/story/Help.ts", '"https://git.other.dev/pull/1"');
+  write("apps/server/benchmarks/Wire.ts", '"https://bench.ts.net/"');
+  write("apps/server/src/provider/testFixtures/wire.json", '{"url":"https://files.other.dev/a"}');
+  assert.equal(defuse().length, 8);
+  assert.equal(read("packages/shared/src/rtf.ts"), "// https://www.unicode.org.invalid/symbol.txt\n * see https://spec.dev.invalid/a and https://github.com/b\nconst a = 1;\n");
+  assert.equal(read("packages/client-runtime/stories/Any.story.ts"), 'const lan = "http://192.168.1.62.invalid:3773";\nconst v6 = "http://defused.invalid/x";\nconst t = `https://${id}.other.dev.invalid/y`;\n');
+  assert.deepEqual(checkSourceHosts(root, known), ["github.com"]);
+  assert.equal(defuse().length, 0, "a second pass changes nothing");
+
+  // Code is never touched, so the gate still stops it: a trailing comment's line, a string, a block's body.
+  const live = 'fetch("https://live.dev/a"); // https://note.dev\n/*\nhttps://bare.dev/b\n*/\n';
+  write("apps/web/src/live.ts", live);
+  assert.equal(defuse().length, 0);
+  assert.equal(read("apps/web/src/live.ts"), live);
+  assert.throws(() => checkSourceHosts(root, known), (error) => {
     assert.equal(error.needs, "maintainer");
-    assert.deepEqual(error.hosts.map(({ host }) => host), ["192.168.1.99", "github.example.com", "mcp.linear.app", "other.dev"]);
+    assert.deepEqual(error.hosts.map(({ host }) => host), ["bare.dev", "live.dev", "note.dev"]);
     return true;
   });
-});
-
-test("only the wire benchmark's mock tailnet endpoint gets a same-length reserved host", () => {
-  const id = "server/wire-benchmark-tailnet-fixture";
-  assert.equal(byId.get(id).file, "apps/server/benchmarks/WireTransferBenchmarkLayers.integration.ts");
-  const fixture = '              { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },\n';
-  const other = 'fetch("https://bench.ts.net/");\n';
-  const out = applies(id, fixture + other);
-  assert.equal(out, fixture.replace("bench.ts.net", "wire.invalid") + other);
-  assert.equal(Buffer.byteLength(out), Buffer.byteLength(fixture + other));
-  drifts(id, other);
-  drifts(id, fixture + fixture);
-  drifts(id, fixture.replace("bench.ts.net", "other.ts.net"));
+  // Code disguised as a comment line ends up dead, not hidden.
+  write("apps/web/src/live.ts", '*/ fetch("https://live.dev/a");\n');
+  defuse();
+  assert.equal(read("apps/web/src/live.ts"), '*/ fetch("https://live.dev.invalid/a");\n');
 });
 
 test("stock release downloads and paginated lookups use only the disabled base URL", () => {
@@ -246,7 +227,6 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
 test("desktop background polls cannot start builds, while explicit downloads remain", () => {
   const id = "desktop/updater-manual-checks-only";
   const source = `import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
-  let previousInstallTarget: string | undefined;
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
@@ -257,20 +237,17 @@ test("desktop background polls cannot start builds, while explicit downloads rem
       return yield* runUpdaterCheck(allowDowngrade).pipe(
       checkForUpdates("channel-change", "held")
     if (!(yield* checkForUpdates(poller))) return;
-    const state = yield* Ref.get(updateStateRef);
-    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
-      yield* downloadAvailableUpdate(false);
-    }
-      // During the install grace period the old app may still be running.
-      previousInstallTarget = Option.getOrUndefined(notAppliedInstall.version);
-      const result = yield* downloadAvailableUpdate(true);
+    if (yield* networkCost.isMetered()) return;
+    yield* downloadAvailableUpdate("background");
+      const result = yield* downloadAvailableUpdate("explicit");
 `;
   const out = applies(id, source);
   assert.match(out, /runUpdaterCheck\(allowDowngrade, reason\)/);
   assert.match(out, /checkForUpdates\(poller\)/);
-  assert.match(out, /downloadAvailableUpdate\(true\)/);
-  assert.doesNotMatch(out, /previousInstallTarget|downloadAvailableUpdate\(false\)/);
-  drifts(id, source.replace("downloadAvailableUpdate(false)", "downloadAvailableUpdate(true)"));
+  assert.match(out, /downloadAvailableUpdate\("explicit"\)/);
+  assert.doesNotMatch(out, /downloadAvailableUpdate\("background"\)/);
+  drifts(id, source.replace('"background"', '"explicit"'));
+  drifts(id, source + '    yield* downloadAvailableUpdate("background");\n');
 });
 
 test("stock runtime installers, updaters, launchers and service installs fail closed", () => {
@@ -357,21 +334,34 @@ test("download progress carries the step through IPC and broadcasts the first fi
   assert.ok(!broadcast(5, 5.5));
 });
 
-test("the current layout removes only the reviewed favicon call and exact comment citations", () => {
-  const current = makeRules({ updater: { node: "/usr/bin/node", launcher: "/opt/t3b/bin/t3", path: "/usr/bin" }, build: null });
-  const favicon = current.find(rule => rule.id === "shared/no-google-favicons");
+test("the favicon rule removes only the reviewed Google request", () => {
+  const id = "shared/no-google-favicons";
   const request = 'return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=${encodeURIComponent(`http://${url.hostname}`)}&size=${size}`;';
-  assert.deepEqual(apply(favicon.id, request, favicon), { out: "return null;", failures: [] });
-  assert.equal(apply(favicon.id, request + request, favicon).failures.length, 1);
-  assert.equal(apply(favicon.id, request.replace("t2.", "t3."), favicon).failures.length, 1);
-  const citations = current.filter(rule => rule.id.endsWith("-citation"));
-  assert.equal(citations.length, 3);
-  for (const rule of citations) {
-    const comment = rule.edits[0].find;
-    assert.deepEqual(apply(rule.id, comment, rule), { out: "\n", failures: [] });
-    assert.equal(apply(rule.id, comment + comment, rule).failures.length, 1);
-    assert.equal(apply(rule.id, comment.replace("// ", "fetch("), rule).failures.length, 1);
-  }
+  assert.equal(applies(id, request), "return null;");
+  drifts(id, request + request);
+  drifts(id, request.replace("t2.", "t3."));
+});
+
+test("the mobile app's store lookup and Bitbucket's example address name no live host", () => {
+  const lookup = "    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}`,\n";
+  assert.match(applies("client/no-app-store-lookup", lookup), /`https:\/\/app-store-lookup\.invalid\/lookup\?bundleId=/);
+  drifts("client/no-app-store-lookup", lookup.replace("itunes.", "store."));
+  const rule = byId.get("source-control/bitbucket-placeholder");
+  const file = "packages/source-control-bitbucket-data-center/src/shared/definition.ts";
+  const run = (text) => apply(rule.id, text, { ...rule, file }).out;
+  assert.equal(run('{ placeholder: "https://bitbucket.example.com" }'), '{ placeholder: "https://bitbucket.example" }');
+  const call = 'fetch("https://bitbucket.example.com/x")';
+  assert.equal(run(call), call, "anything else is left for the host scan");
+});
+
+test("telemetry is locked off where every sender asks, with no ingest host left", () => {
+  const tier = "  if (input.deniedByPolicy !== undefined) {\n    return locked(";
+  assert.match(applies("shared/telemetry-tier-off", tier), /^ {2}if \(true as boolean\) return locked\("off", "T3 Code \(blacksand\)"\);\n {2}if \(input\.deniedByPolicy/);
+  drifts("shared/telemetry-tier-off", tier + tier);
+  const host = 'Config.withDefault("https://ingest.t3.codes"),';
+  assert.equal(applies("server/analytics-defaults", host), 'Config.withDefault(""),');
+  drifts("server/analytics-defaults", host.replace("ingest.", "ingest2."));
+  for (const id of ["shared/telemetry-tier-off", "server/analytics-defaults"]) assert.equal(index.get(id), undefined, id + " stays strict");
 });
 
 test("the handoff adapter requires the reviewed migration, exact pin and reviewed source", () => {
@@ -385,6 +375,17 @@ test("the handoff adapter requires the reviewed migration, exact pin and reviewe
   assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.1.9",', failures: [] });
   assert.equal(apply(pin.id, line + line, pin).failures.length, 1);
   assert.equal(apply(adapter.id, "unreviewed", adapter).failures.length, 1);
+  // Upstream's file at 283517ff. Imports may move; the reviewed code and the tar import may not.
+  const reviewed = gunzipSync(fs.readFileSync(new URL("./fixtures/upstream-HandoffScratch-283517ff.ts.gz", import.meta.url)), { maxOutputLength: 1 << 20 }).toString();
+  const { out, failures } = apply(adapter.id, reviewed, adapter);
+  assert.deepEqual(failures, []);
+  assert.match(out, /Tar\.extract\(\{\n {6}input: archive,[\s\S]*codecs: \[\],[\s\S]*catch: \(\) => invalid,/);
+  assert.doesNotMatch(out, /extractor|zstd|brotli/);
+  assert.deepEqual(apply(adapter.id, reviewed.replace("@t3tools/contracts/peerLink", "@t3tools/contracts"), adapter).failures, []);
+  for (const [from, to] of [["strict: true", "strict: false"], ["0o7000", "0o4000"], ["keep: true,", ""], ['from "tar"', 'from "tar-fork"'], ["const fs = yield*", "import(\"x\"); const fs = yield*"]]) {
+    assert.ok(reviewed.includes(from), from);
+    assert.equal(apply(adapter.id, reviewed.replace(from, to), adapter).failures.length, 1, to);
+  }
 });
 
 test("the lazy CLI retains trace suppression and drops the hidden worker, failing on partial drift", () => {

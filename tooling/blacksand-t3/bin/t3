@@ -57,7 +57,7 @@ import {
 } from "../lib/capsule.mjs";
 import { HttpError } from "../lib/http.mjs";
 import { loadFeed, refreshFeed } from "../lib/advisories.mjs";
-import { assess, checkRelease, fresh, hold, policy, requireSafe, reviewExpired } from "../lib/protection.mjs";
+import { assess, carriedFindings, checkRelease, fresh, hold, policy, requireSafe, reviewExpired } from "../lib/protection.mjs";
 import { planRepairs, improvesInstalled } from "../lib/repairs.mjs";
 import { lockIdentities, validateInventory, MIN_AGE_DAYS, ageText, clockProblem, dependencyAgeGate, heldDependencies } from "../lib/gates.mjs";
 import {
@@ -135,6 +135,8 @@ const ACTIVATION = path.join(STATE, "activation.json");
 const DRIFT_DIR = path.join(STATE, "drift");
 const FEED = path.join(SHARED_STATE, "advisories.json");
 const PROTECTION = path.join(STATE, "protection-status.json");
+// The installed build's inventory, for checks run from another clone or worktree of this user.
+const INSTALLED = path.join(SHARED_STATE, "installed.json");
 const VERDICTS = path.join(STATE, "verdicts.json");
 const PROVIDER_VERSIONS_PATH = path.join(T3B_HOME, PROVIDER_VERSIONS_FILE);
 const PROVIDER_REFRESH_INTERVAL_MS = 30 * 60_000;
@@ -245,6 +247,7 @@ async function monitorInstalled(current, verifiedHead = null) {
     blocked.push("Installed security check incomplete. See the updater log.");
   }
   if (policy.revokedReleases.includes(current.sha)) blocked.push("Installed release revoked");
+  if (current.inventory) writeJsonAtomic(INSTALLED, { sha: current.sha, ref: current.ref, installedAt: current.installedAt, inventory: current.inventory });
   const last = readJson(PROTECTION, null);
   writeJsonAtomic(PROTECTION, { sha: current.sha, installedAt: current.installedAt, checkedAt, legacy: !current.inventory, blocked, notices });
   if (blocked.length) {
@@ -256,6 +259,12 @@ async function monitorInstalled(current, verifiedHead = null) {
   return repairable;
 }
 
+/** Findings the installed build already has, so an update isn't refused for them. None without an inventory (a first install). */
+function alreadyInstalled(current, index) {
+  const build = current.sha ? current : readJson(INSTALLED, {});
+  return build?.inventory ? carriedFindings(validateInventory(build.inventory), index) : new Set();
+}
+
 // Rebuild an installed revision only when its checked resolution would
 // actually remove a flagged version. A newer eligible release still wins.
 async function installedRepair(current, target, flagged, verifiedHead) {
@@ -263,7 +272,8 @@ async function installedRepair(current, target, flagged, verifiedHead) {
   try {
     checkRelease(current.sha);
     target.lockText ??= await readUpstreamLockfile(current.sha, { verifiedHead });
-    const plan = await planRepairs(target.lockText, (await onlineFeed()).index);
+    const { index } = await onlineFeed();
+    const plan = await planRepairs(target.lockText, index, { known: alreadyInstalled(current, index) });
     return improvesInstalled(flagged, plan, lockIdentities(target.lockText));
   } catch (error) {
     log("Installed repair unavailable: " + error.message);
@@ -290,7 +300,8 @@ function checkStaged(build) {
   if (!build.inventory) throw new Error("This staged build predates dependency inventories. Rebuild the update.");
   const packages = validateInventory(build.inventory);
   if (reviewExpired(packages, build.checkedAt)) throw hold("dependency_risk", "Dependency review expired. Rebuild the update.");
-  requireSafe(packages, (feed && fresh(feed.checkedAt) ? feed : loadFeed(FEED)).index);
+  const { index } = feed && fresh(feed.checkedAt) ? feed : loadFeed(FEED);
+  requireSafe(packages, index, undefined, alreadyInstalled(readJson(CURRENT, {}), index));
 }
 
 function stagedProblem(build) {
@@ -302,7 +313,8 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
   if (typecheckOnly && !checkOnly) throw new Error("typecheck-only runs cannot produce an installable artifact");
   checkRelease(sha);
   const { bytes, index } = await onlineFeed();
-  const { expected, repairs, prunable } = await planRepairs(lockText ?? await readUpstreamLockfile(sha, { verifiedHead }), index, { log, opportunistic: true });
+  const known = alreadyInstalled(current, index);
+  const { expected, repairs, prunable } = await planRepairs(lockText ?? await readUpstreamLockfile(sha, { verifiedHead }), index, { log, opportunistic: true, known });
   if (repairs.length) {
     const skew = await clockProblem();
     if (skew) throw makeRoutedError(skew, "owner", "clock_skew");
@@ -314,7 +326,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
   try {
     if (!USE_BUILDER) {
       const result = await buildArtifact({
-        advisories: bytes, repairs,
+        advisories: bytes, repairs, known: [...known],
         sha,
         version,
         platform,
@@ -324,7 +336,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
         typecheckOnly,
         onDrift: (found) => (drift = found),
       });
-      if (!typecheckOnly) requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log);
+      if (!typecheckOnly) requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log, known);
       return { ...result, drift };
     }
     let result = null;
@@ -341,7 +353,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
       ...(typecheckOnly ? ["--typecheck"] : []),
     ];
     await runAsBuilder(args, {
-      advisories: bytes, repairs, verifiedHead,
+      advisories: bytes, repairs, known, verifiedHead,
       onEvent: (event) => {
         if (event.type === "progress") relayProgress(event);
         else if (event.type === "drift") drift = event.drift;
@@ -356,7 +368,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
     }
     if (!result?.artifact) throw new Error("the build account finished without an app");
     assertArtifactInDir(result.artifact, expectedOut);
-    requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log);
+    requireSafe(validateInventory(result.inventory, expected, repairs, prunable), index, log, known);
     return { ...result, drift };
   } catch (error) {
     if (drift) {
@@ -727,7 +739,8 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
   }
   if (verifiedHead) progress("reading dependency lockfile");
   const newLock = await readUpstreamLockfile(sha, { verifiedHead });
-  await planRepairs(newLock, (await onlineFeed()).index);
+  const { index } = await onlineFeed();
+  await planRepairs(newLock, index, { known: alreadyInstalled(readJson(CURRENT, {}), index) });
   const gate = await dependencyAgeGate(baseline.text, newLock, {
     cacheFile: noCache ? null : path.join(STATE, "dependency-metadata.json"),
     onProgress: verifiedHead ? (counts) => progress("verifying dependencies", counts) : undefined,
@@ -2372,7 +2385,7 @@ async function cmdRollback() {
       let snapshot;
       try { snapshot = loadFeed(FEED); }
       catch { snapshot = await onlineFeed(); }
-      requireSafe(packages, snapshot.index);
+      requireSafe(packages, snapshot.index, undefined, alreadyInstalled(current, snapshot.index));
     }
     checkRecords();
     rollBackBuild({ journal: ACTIVATION, slots: platform.slots, records: { current: previous, previous: current, clearPending: false }, commit: commitRecords });

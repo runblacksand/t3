@@ -64,10 +64,17 @@ downloads a full export. Later checks fetch changes, with a full refresh after a
 week or a gap in the change list. The owner cache in
 `~/.blacksand/t3/state/advisories.json` is shared across worktrees and separate
 from compiled output. Online checks can reuse a refresh for five minutes.
+The updater also keeps the installed inventory in `~/.blacksand/t3/state/installed.json`,
+so a check from another clone or worktree compares with the same build.
 
 The [Everblack policy](../../../everblack/README.md) classifies advisory matches.
 Malware, signed revocations and unknown severity block installation.
-Unreviewed high and critical findings also block. For high, critical and
+Unreviewed high and critical findings also block, unless the installed build already
+has the same advisory in the same package: refusing the update would keep that exposure
+and every other fix out. Such a finding is reported as `already installed`, and T3 still
+tries to repair it. A first install has nothing to compare with, so every high or critical
+finding blocks it. The comparison uses the whole workspace's inventory, not only what the
+app ships. For high, critical and
 moderate findings, T3 looks for the smallest newer stable version on the same
 compatible release line that satisfies the workspace and every known parent
 range. It also tries low findings during builds. Optional repairs must be

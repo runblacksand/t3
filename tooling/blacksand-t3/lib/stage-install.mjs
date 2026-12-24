@@ -232,6 +232,7 @@ export async function guardedInstall(dir, env = process.env, { installer = () =>
     if (result.status !== 0) throw new Error(`${what} failed (${result.status ?? result.signal})`);
   };
   const index = decodeIndex(fs.readFileSync(path.join(path.dirname(env.BLACKSAND_T3_VERIFIED_LOCK), "advisories.gz")));
+  const known = new Set(JSON.parse(env.BLACKSAND_T3_KNOWN_FINDINGS ?? "[]"));
   const resolve = async (repairs = []) => {
     step(["install", "--prod", "--lockfile-only", "--ignore-scripts"], "resolving the staged production install");
     const lock = fs.readFileSync(path.join(dir, "pnpm-lock.yaml"), "utf8");
@@ -250,7 +251,7 @@ export async function guardedInstall(dir, env = process.env, { installer = () =>
   // Only a production-only addition can require another resolution. Bound it
   // to one scriptless pass and verify the resulting graph from scratch.
   if (resolved.added.length) {
-    const { repairs } = await planRepairs(resolved.lock, index, { only: new Set(resolved.added) });
+    const { repairs } = await planRepairs(resolved.lock, index, { only: new Set(resolved.added), known });
     if (repairs.length) {
       const settings = "\n" + fs.readFileSync(yaml, "utf8");
       fs.writeFileSync(yaml, addOverrides(/^overrides:/m.test(settings) ? settings : settings + "\noverrides:\n", repairs));
@@ -258,7 +259,7 @@ export async function guardedInstall(dir, env = process.env, { installer = () =>
     }
   }
   const { lock, packages, added } = resolved;
-  requireSafe(lockIdentities(lock), index);
+  requireSafe(lockIdentities(lock), index, undefined, known);
   step(["install", "--prod", "--frozen-lockfile"], "installing the checked staged lockfile");
   if (fs.readFileSync(path.join(dir, "pnpm-lock.yaml"), "utf8") !== lock) throw new Error(`installing ${dir} changed the lockfile it checked`);
   const digest = stageDigest(dir);

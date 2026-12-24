@@ -21,7 +21,8 @@ test("privacy, execution-barrier, and supply-chain rules are strict", () => {
     "desktop/protocol-csp",
     "web/csp-plugin-file",
     "web/no-npm-release-poll",
-    "server/wire-benchmark-tailnet-fixture",
+    "shared/telemetry-tier-off",
+    "server/analytics-noop-layer",
     "shared/no-stock-releases",
     "desktop/updater-manual-checks-only",
     "server/no-npm-release-lookup",
@@ -55,6 +56,11 @@ test("optional features fail open: functional features plus restored visual bran
   assert.equal(index.get("web/blacksand-night-sky"), "night-sky");
   assert.equal(index.get("desktop/app-icon-liquid-glass"), "app-icon");
   assert.equal(featureByName("version-stamp"), undefined, "version-stamp stays dropped");
+});
+
+test("injected code imports contracts by module: upstream has no root entry", () => {
+  const added = rules.flatMap((rule) => [rule.content, rule.replace, ...(rule.edits ?? []).flatMap((edit) => (edit.alternatives ?? [edit]).map(({ replace }) => replace))]);
+  for (const text of added) if (typeof text === "string") assert.doesNotMatch(text, /from "@t3tools\/contracts";/);
 });
 
 test("one CSP: the page, the server's static files and the desktop protocol share it", () => {
