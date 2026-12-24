@@ -248,7 +248,6 @@ async function monitorInstalled(current, verifiedHead = null) {
     blocked.push("Installed security check incomplete. See the updater log.");
   }
   if (policy.revokedReleases.includes(current.sha)) blocked.push("Installed release revoked");
-  if (current.inventory) writeJsonAtomic(INSTALLED, { sha: current.sha, ref: current.ref, installedAt: current.installedAt, inventory: current.inventory });
   const last = readJson(PROTECTION, null);
   writeJsonAtomic(PROTECTION, { sha: current.sha, installedAt: current.installedAt, checkedAt, legacy: !current.inventory, blocked, notices });
   if (blocked.length) {
@@ -260,10 +259,13 @@ async function monitorInstalled(current, verifiedHead = null) {
   return repairable;
 }
 
-/** Findings the installed build already has, so an update isn't refused for them. None without an inventory (a first install). */
+/** The installed build's inventory, from this clone's record or the one the clone that installed it shared. None on a first install. */
+const installedInventory = (current) => (current.sha ? current : readJson(INSTALLED, {})).inventory;
+
+/** Findings the installed build already has, so an update isn't refused for them. */
 function alreadyInstalled(current, index) {
-  const build = current.sha ? current : readJson(INSTALLED, {});
-  return build?.inventory ? carriedFindings(validateInventory(build.inventory), index) : new Set();
+  const inventory = installedInventory(current);
+  return inventory ? carriedFindings(validateInventory(inventory), index) : new Set();
 }
 
 // Rebuild an installed revision only when its checked resolution would
@@ -318,7 +320,7 @@ async function buildUpstream(sha, version, current, { lockText = null, checkOnly
   lockText ??= await readUpstreamLockfile(sha, { verifiedHead });
   // The signed baseline is what a first install lands on: repaired where it can be, never refused for a vulnerability.
   const known = firstBaseline ? carriedFindings(lockIdentities(lockText), index) : alreadyInstalled(current, index);
-  const { expected, repairs, prunable } = await planRepairs(lockText, index, { log, opportunistic: true, known });
+  const { expected, repairs, prunable } = await planRepairs(lockText, index, { log, opportunistic: true, known, compared: Boolean(installedInventory(current)) });
   if (repairs.length) {
     const skew = await clockProblem();
     if (skew) throw makeRoutedError(skew, "owner", "clock_skew");
@@ -755,7 +757,7 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
   const newLock = await readUpstreamLockfile(sha, { verifiedHead });
   const { index } = await onlineFeed();
   const current = readJson(CURRENT, {});
-  await planRepairs(newLock, index, { known: alreadyInstalled(current, index), compared: Boolean(current.inventory) });
+  await planRepairs(newLock, index, { known: alreadyInstalled(current, index), compared: Boolean(installedInventory(current)) });
   const gate = await dependencyAgeGate(baseline.packages ?? baseline.text, newLock, {
     cacheFile: noCache ? null : path.join(STATE, "dependency-metadata.json"),
     onProgress: verifiedHead ? (counts) => progress("verifying dependencies", counts) : undefined,
@@ -1168,6 +1170,8 @@ function checkRecords() {
 function commitRecords({ current, previous, clearPending }) {
   writeJsonAtomic(PREVIOUS, previous);
   writeJsonAtomic(CURRENT, current);
+  if (current.inventory) writeJsonAtomic(INSTALLED, { sha: current.sha, ref: current.ref, installedAt: current.installedAt, inventory: current.inventory });
+  else fs.rmSync(INSTALLED, { force: true });
   if (clearPending) {
     fs.rmSync(PENDING, { force: true });
     fs.rmSync(RECEIPT, { force: true });
@@ -1501,39 +1505,41 @@ async function update(opts) {
   // Publish a newly discovered hold even if a download named an older SHA.
   const newestHeld = held[0] ?? null;
   let newestHeldDriftId = newestHeld?.driftId ?? null;
-  if (newestHeld) {
-    const fallbackVer = sha !== current.sha ? build.version : null;
-    const { driftId, shouldNotify } = recordCapsuleAndNeeds({
-      channel,
+  let newestHeldIsNews = false;
+  const recordNewestHeld = (fallbackVersion) => recordCapsuleAndNeeds({
+    channel,
+    needs: newestHeld.needs ?? "fix",
+    reasonClass: newestHeld.reasonClass ?? "strict_rule_drift",
+    current,
+    toRef: newestHeld.ref,
+    toSha: newestHeld.sha,
+    toVersion: newestHeld.ref.replace(/^v/, ""),
+    digest,
+    policyHead: auth.head,
+    brokenRuleIds: newestHeld.ruleIds ?? [],
+    fallbackVersion,
+    notBefore: newestHeld.notBefore ?? null,
+    existingDriftId: newestHeld.driftId ?? null,
+    summary: newestHeld.message ?? "",
+    detail: newestHeld.detail ?? null,
+  });
+  // Nothing newer than the installed build passed, so its hold is what there is to show.
+  const showNewestHeld = () => {
+    log(heldLine(held, current.ref));
+    publishHostStatus({ needs: newestHeld.needs ?? "fix", driftId: newestHeldDriftId, targetVersion: newestHeld.ref.replace(/^v/, ""), policyHead: auth.head });
+    emitOsc7501({
+      segment: newestHeldDriftId ?? channel,
+      state: newestHeld.needs === "wait" ? "waiting" : newestHeld.needs === "fix" ? "needs_fix" : "held",
       needs: newestHeld.needs ?? "fix",
-      reasonClass: newestHeld.reasonClass ?? "strict_rule_drift",
-      current,
-      toRef: newestHeld.ref,
-      toSha: newestHeld.sha,
-      toVersion: newestHeld.ref.replace(/^v/, ""),
-      digest,
-      policyHead: auth.head,
-      brokenRuleIds: newestHeld.ruleIds ?? [],
-      fallbackVersion: fallbackVer,
-      notBefore: newestHeld.notBefore ?? null,
-      existingDriftId: newestHeld.driftId ?? null,
-      summary: newestHeld.message ?? "",
-      detail: newestHeld.detail ?? null,
+      title: `${newestHeld.ref.replace(/^v/, "")} held`,
     });
-    newestHeldDriftId = driftId;
-    if (sha === current.sha) {
-      log(heldLine(held, current.ref));
-      publishHostStatus({ needs: newestHeld.needs ?? "fix", driftId, targetVersion: newestHeld.ref.replace(/^v/, ""), policyHead: auth.head });
-      emitOsc7501({
-        segment: driftId ?? channel,
-        state: newestHeld.needs === "wait" ? "waiting" : newestHeld.needs === "fix" ? "needs_fix" : "held",
-        needs: newestHeld.needs ?? "fix",
-        title: `${newestHeld.ref.replace(/^v/, "")} held`,
-      });
-      if (!opts.json && shouldNotify && newestHeld.needs !== "wait" && newestHeld.needs !== "retry") {
-        platform.notify("T3 Code (blacksand) update held", heldLine(held, current.ref));
-      }
+    if (!opts.json && newestHeldIsNews && newestHeld.needs !== "wait" && newestHeld.needs !== "retry") {
+      platform.notify("T3 Code (blacksand) update held", heldLine(held, current.ref));
     }
+  };
+  if (newestHeld) {
+    ({ driftId: newestHeldDriftId, shouldNotify: newestHeldIsNews } = recordNewestHeld(sha !== current.sha ? build.version : null));
+    if (sha === current.sha) showNewestHeld();
   } else {
     clearNeedsState();
   }
@@ -1612,6 +1618,7 @@ async function update(opts) {
     const floorVersion = canFloorFallback ? versionOf(auth.entry.floor.ref, auth.entry.floor.sha) : null;
     let driftId = null;
     if (needs === "fix" || needs === "maintainer") {
+      const detail = error.detail ?? (needs === "maintainer" ? explainHosts(error.hosts) : null);
       const recorded = recordCapsuleAndNeeds({
         channel,
         needs,
@@ -1630,21 +1637,23 @@ async function update(opts) {
         gates: error.gates,
         diagnostics: error.diagnostics ?? [],
         summary: error.message,
-        detail: error.detail ?? (needs === "maintainer" ? explainHosts(error.hosts) : null),
+        detail,
       });
       driftId = recorded.driftId;
+      // This was the fallback for a newer release: that one's hold stays the one on show.
+      if (newestHeld) recordNewestHeld(floorVersion);
       // A later gate can fail after the online poll approved the source.
       // Withdraw that offer immediately, including from offline startup.
       if (current.sha && !opts.ref && auth.entry?.mode === "floating") {
         saveSelection({
           channel, rulesDigest: digest, policyDigest: pDigest, currentSha: current.sha,
           ref: current.ref, sha: current.sha,
-          held: [...held, { ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline }],
+          held: [...held, { ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline, detail }],
         });
       }
       // Local packaging failures belong in last-failure.json, not the release verdict cache.
       if (!dynamic && reasonClass !== "packaging_failure") {
-        recordVerdict(sha, digest, { ok: false, message: headline, needs, reasonClass, ruleIds: error.ruleIds ?? [], driftId, skipped: [] });
+        recordVerdict(sha, digest, { ok: false, message: headline, needs, reasonClass, ruleIds: error.ruleIds ?? [], driftId, detail, skipped: [] });
       }
       if (canFloorFallback) {
         log(`newest ${channel} release failed during build (${reasonClass}); falling back to signed floor ${auth.entry.floor.ref} for initial install`);
@@ -1674,9 +1683,12 @@ async function update(opts) {
           log(`signed floor fallback ${auth.entry.floor.ref} also failed: ${floorError.message}`);
         }
       }
-      publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
-      emitOsc7501({ segment: driftId ?? channel, state: needs === "fix" ? "needs_fix" : "held", needs, title: `${build.version} ${reasonClass}` });
-      if (!opts.json && recorded.shouldNotify) platform.notify("T3 Code (blacksand) update held", headline);
+      if (newestHeld) showNewestHeld();
+      else {
+        publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
+        emitOsc7501({ segment: driftId ?? channel, state: needs === "fix" ? "needs_fix" : "held", needs, title: `${build.version} ${reasonClass}` });
+        if (!opts.json && recorded.shouldNotify) platform.notify("T3 Code (blacksand) update held", headline);
+      }
     } else {
       publishHostStatus({ needs, targetVersion: build.version, policyHead: auth.head });
       emitOsc7501({ segment: channel, state: needs === "wait" ? "waiting" : "error", needs, title: `${build.version} ${reasonClass}` });

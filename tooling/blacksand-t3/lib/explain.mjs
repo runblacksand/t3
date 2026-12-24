@@ -17,10 +17,10 @@ const RANK = ["REVOKED", "MALWARE", "CRITICAL", "HIGH"];
 
 /**
  * Why dependencies hold a release. `stops`: [{ pkg, severity }]. `inApp(pkg)`: whether the app
- * uses it, rather than only the build. `compared`: the installed build was checked for the
+ * is known to use it. `compared`: the installed build was checked for the
  * same flaws, so a high or critical one here is new to it.
  */
-export function explainDependencies(stops, { inApp = () => null, compared = false } = {}) {
+export function explainDependencies(stops, { inApp = () => false, compared = false } = {}) {
   if (!stops?.length) return null;
   const rank = ({ severity }) => (RANK.includes(severity) ? RANK.indexOf(severity) : RANK.length);
   const [first] = [...stops].sort((a, b) => rank(a) - rank(b));
@@ -30,8 +30,7 @@ export function explainDependencies(stops, { inApp = () => null, compared = fals
     CRITICAL: "has a known flaw that could compromise your computer.",
     HIGH: "has a known flaw that could compromise your computer.",
   }[first.severity] ?? "has a reported flaw nobody has rated, so it's treated as dangerous.";
-  const used = inApp(first.pkg);
-  const where = used === null ? "" : used ? " It's part of the app." : " It's only used while building the app.";
+  const where = inApp(first.pkg) ? " It's part of the app." : "";
   const flaw = first.severity === "HIGH" || first.severity === "CRITICAL";
   const fix = flaw ? " No compatible fix was found." : "";
   const others = new Set(stops.map(({ pkg }) => pkg)).size - 1;

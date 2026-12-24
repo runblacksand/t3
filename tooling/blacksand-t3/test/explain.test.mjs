@@ -51,7 +51,7 @@ test("a held dependency is explained by what it is, where it's used and whether 
   const plan = (name, severity, options) => planRepairs(lock, new Map([[name, [["GHSA-1", severity]]]]), { meta: () => ({ versions: {}, time: {} }), ...options })
     .then(() => assert.fail("held"), (error) => error.detail);
   assert.equal(await plan("deep", "HIGH", { compared: true }), "deep 1.0.0 has a known flaw that could compromise your computer. It's part of the app. No compatible fix was found. The version you're running doesn't have it.");
-  assert.equal(await plan("web-tool", "CRITICAL"), "web-tool 1.0.0 has a known flaw that could compromise your computer. It's only used while building the app. No compatible fix was found.");
+  assert.equal(await plan("web-tool", "CRITICAL"), "web-tool 1.0.0 has a known flaw that could compromise your computer. No compatible fix was found.");
   assert.equal(await plan("deep", "MALWARE", { compared: true }), "deep 1.0.0 is reported as malware. It's part of the app.");
   assert.match(await plan("deep", "UNKNOWN"), /nobody has rated, so it's treated as dangerous/);
   const many = [{ pkg: "a@1.0.0", severity: "HIGH" }, { pkg: "a@1.0.0", severity: "HIGH" }, { pkg: "b@1.0.0", severity: "MALWARE" }, { pkg: "c@1.0.0", severity: "HIGH" }];

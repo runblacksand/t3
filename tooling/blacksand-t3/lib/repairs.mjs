@@ -42,13 +42,24 @@ const accepts = (range, version) => {
  * of the same package satisfies. A direct, regular or optional dependency is never one.
  */
 async function mergeablePeers({ lock, parents, versions, expected, replaced, manifest }) {
+  // The lockfile names a package's peers in its key, so a use its parent's key doesn't name is
+  // an ordinary one. That rules out nearly every version without asking the registry.
+  const ordinary = new Set();
+  for (const [parent, deps] of lock.edges) {
+    const peers = parent.slice(withoutPeers(parent).length);
+    const shortened = peers && !peers.includes("@"); // pnpm hashes a long list
+    for (const key of deps.values()) {
+      const pkg = withoutPeers(key);
+      if (!shortened && !peers.includes(`(${splitPackage(pkg).name}@`)) ordinary.add(pkg);
+    }
+  }
   const merged = new Set();
   for (const [name, all] of versions) {
     if (all.length < 2) continue;
     for (const version of all) {
       const pkg = name + "@" + version;
       const uses = parents.get(pkg) ?? [];
-      if (!uses.length || replaced.has(pkg) || lock.constraints.has(pkg) || lock.patched.has(pkg) || lock.patched.has(name)) continue;
+      if (!uses.length || ordinary.has(pkg) || replaced.has(pkg) || lock.constraints.has(pkg) || lock.patched.has(pkg) || lock.patched.has(name)) continue;
       const others = all.filter(other => other !== version && expected.has(name + "@" + other) && !merged.has(name + "@" + other));
       let mergeable = others.length > 0;
       for (const [parent, field] of uses) {

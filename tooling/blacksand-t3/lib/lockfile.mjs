@@ -94,13 +94,8 @@ function withoutUnusedProjects(lock) {
   }
   const packages = new Set([...reached].map(withoutPeers));
   const keep = (map, has) => new Map([...map].filter(([key]) => has.has(key)));
-  const constraints = new Map();
-  for (const [pkg, uses] of lock.uses) {
-    const ranges = uses.filter(({ importer }) => !UNUSED_PROJECT.test(importer)).map(({ range }) => range);
-    if (ranges.length) constraints.set(pkg, ranges);
-  }
   return {
-    ...lock, unused, importers, links, roots, packages, constraints,
+    ...lock, unused, importers, links, roots, packages,
     deps: keep(lock.deps, reached), edges: keep(lock.edges, reached), resolutions: keep(lock.resolutions, packages),
   };
 }
@@ -125,7 +120,7 @@ export function parseLockfile(text) {
   const deps = new Map();
   const edges = new Map();
   const importers = new Map();
-  const constraints = new Map(), uses = new Map(), patched = new Map();
+  const constraints = new Map(), patched = new Map();
   const links = [];
   for (const [index, doc] of docs.entries()) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("pnpm-lock.yaml: a document isn't a mapping");
@@ -158,6 +153,7 @@ export function parseLockfile(text) {
       edges.set(key, named);
     }
     for (const [where, importer] of Object.entries(section("importers"))) {
+      if (!inTree(where)) throw new Error(`pnpm-lock.yaml: workspace project ${where} isn't a path in upstream's tree`);
       const named = new Map();
       for (const field of IMPORTER_FIELDS) {
         for (const [name, ref] of Object.entries(importer?.[field] ?? {})) {
@@ -165,13 +161,12 @@ export function parseLockfile(text) {
           named.set(`${field} ${name}`, target);
           if (target) {
             roots.push(target);
+            if (UNUSED_PROJECT.test(where)) continue;
             const pkg = withoutPeers(target);
             let range = ref?.specifier;
             if (range?.startsWith?.("catalog:")) range = doc.catalogs?.[range.slice(8) || "default"]?.[name]?.specifier;
             if (!constraints.has(pkg)) constraints.set(pkg, []);
             constraints.get(pkg).push(range);
-            if (!uses.has(pkg)) uses.set(pkg, []);
-            uses.get(pkg).push({ importer: where, range });
           }
           else links.push({ importer: where, name, target: linkTarget(where, ref, name) });
         }
@@ -184,11 +179,10 @@ export function parseLockfile(text) {
     if (!deps.has(key)) throw new Error(`pnpm-lock.yaml refers to ${key}, which it has no snapshot of`);
     if (!packages.has(withoutPeers(key))) throw new Error(`pnpm-lock.yaml refers to ${key}, which its packages don't list`);
   }
-  const { uses: _, ...lock } = withoutUnusedProjects({ packages, roots, deps, resolutions, importers, edges, links, constraints, uses, patched });
-  return lock;
+  return withoutUnusedProjects({ packages, roots, deps, resolutions, importers, edges, links, constraints, patched });
 }
 
-/** Whether the desktop app, its server or web UI uses `pkg` at run time, by the lockfile, rather than only building with it. */
+/** Whether `pkg` is a runtime dependency of the desktop app, its server or web UI. False proves nothing: a build can bundle a dev dependency. */
 export function usedByApp(lock, pkg) {
   const importers = new Map([...lock.importers].map(([key, named]) => [key.slice(key.indexOf("/") + 1), named]));
   const projects = ["apps/desktop", "apps/server", "apps/web"], visited = new Set(), stack = [];

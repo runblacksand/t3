@@ -70,7 +70,7 @@ function fixture(overrides = {}) {
   const events = [], calls = [], writes = [], capsules = [];
   const noop = () => {};
   const ctx = vm.createContext({
-    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), explainHosts, explainGate,
+    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), installedInventory: noop, explainHosts, explainGate,
     planRepairs: () => ({ repairs: [], expected: new Map() }), onlineFeed: () => ({}),
     performance, verification, typecheckGates, buildGates, networkFailure, buildDriftCapsule, sanitizeGuest, checkFloors, needsFloorRaise, USE_BUILDER: false,
     floorLine, channelEntry, pinReleaseOf, upgradedEntry, upgradeProblem, isReleaseTag,
@@ -563,6 +563,25 @@ test("one week away gives one review of the newest six-hour nightly, and the new
   assert.equal((await offline()).held[0].reasonClass, "forbidden_endpoint");
   await assert.rejects(ctx.applyPending(), /no longer the selected release/);
   assert.equal(installs.length, 2);
+
+  // When the newest is held and its fallback fails to build, the newest one's hold stays on show, and each keeps its reason.
+  blocked = true;
+  reviews.length = 0;
+  const shown = [], verdicts = [], alerts = [];
+  Object.assign(ctx, {
+    publishHostStatus: (status) => shown.push(status), heldLine: ([first]) => first.ref,
+    writeJsonAtomic: (_file, value) => verdicts.push(...Object.values(value)),
+    recordCapsuleAndNeeds: (review) => { reviews.push(review); return { driftId: "dr_" + review.toSha[0], shouldNotify: true }; },
+    buildStageVerifyAndActivate: () => { throw Object.assign(new Error("flawed"), { needs: "maintainer", reasonClass: "integrity_mismatch", detail: "why" }); },
+  });
+  ctx.platform.notify = (_title, line) => alerts.push(line);
+  await ctx.update({ channel: "nightly", force: true });
+  assert.deepEqual(reviews.map(({ toSha, fallbackVersion }) => [toSha, Boolean(fallbackVersion)]), [[seventh.sha, true], [sixth.sha, false], [seventh.sha, false]]);
+  assert.deepEqual([shown.length, shown[0].driftId, "v" + shown[0].targetVersion, alerts], [1, "dr_7", seventh.ref, [seventh.ref]]);
+  const both = await offline();
+  assert.deepEqual([both.sha, ...both.held.map(({ sha, detail }) => [sha, detail ?? null])], [current.sha, [seventh.sha, null], [sixth.sha, "why"]]);
+  assert.equal(verdicts.at(-1).detail, "why");
+  Object.assign(ctx, { publishHostStatus: noop, heldLine: noop, writeJsonAtomic: noop, recordCapsuleAndNeeds: () => ({}) });
 
   // With every newer release held, the installed build stays, and nothing at or before it is tried.
   ctx.runCheck = (tag) => { checks.push(tag); return { ok: false, needs: "fix", reasonClass: "strict_rule_drift", ruleIds, message: "moved" }; };

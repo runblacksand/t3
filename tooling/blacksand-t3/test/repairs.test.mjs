@@ -99,6 +99,8 @@ ${direct}packages:
     resolution: {integrity: ${old}}
   child@1.0.0:
     resolution: {integrity: ${old}}
+  child@2.0.0:
+    resolution: {integrity: ${old}}
   sdk@1.0.0:
     resolution: {integrity: ${sdk}}
   sdk@1.5.0:
@@ -110,8 +112,10 @@ snapshots:
   demo@1.0.0: {}
   pi@1.0.0:
     dependencies:
+      child: 2.0.0
       sdk: 1.5.0
   child@1.0.0: {}
+  child@2.0.0: {}
   sdk@1.0.0:
     dependencies:
       child: 1.0.0
@@ -124,11 +128,15 @@ snapshots:
   })[name];
   const plan = (agent, text = lock(), index = feed()) => planRepairs(text, index, { meta: meta(agent), now });
   const peer = { peerDependencies: { sdk: ">=1.0.0" } };
-  const { expected, repairs, prunable } = await plan(peer);
+  const asked = new Set();
+  const { expected, repairs, prunable } = await planRepairs(lock(), feed(), { now, meta: name => { asked.add(name); return meta(peer)(name); } });
+  assert.deepEqual([...asked].sort(), ["agent", "demo"], "the lockfile shows which uses are peers, so the rest are never looked up");
+  const hashed = lock().replaceAll("1.0.0(sdk@1.0.0)", "1.0.0(0123456789abcdef)");
+  assert.deepEqual((await plan(peer, hashed)).prunable, prunable, "pnpm shortens a long peer list to a hash");
   assert.deepEqual([...prunable].sort(), ["child@1.0.0", "sdk@1.0.0"], "the merged peer and what only it needed");
-  const rows = [["agent@1.0.0", old], ["demo@1.0.1", fixed], ["pi@1.0.0", old], ["sdk@1.5.0", newer]];
+  const rows = [["agent@1.0.0", old], ["child@2.0.0", old], ["demo@1.0.1", fixed], ["pi@1.0.0", old], ["sdk@1.5.0", newer]];
   validateInventory(rows, expected, repairs, prunable);
-  assert.throws(() => validateInventory(rows.slice(0, 3), expected, repairs, prunable), /mismatch for sdk@1.5.0/);
+  assert.throws(() => validateInventory(rows.slice(0, 4), expected, repairs, prunable), /mismatch for sdk@1.5.0/);
   assert.throws(() => validateInventory([...rows, ["sdk@1.0.0", fixed]], expected, repairs, prunable), /mismatch for sdk@1.0.0/);
 
   for (const agent of [{ peerDependencies: { sdk: "1.0.0" } }, { dependencies: { sdk: ">=1.0.0" } }, { ...peer, optionalDependencies: { sdk: ">=1.0.0" } }, { ...peer, dist: { integrity: fixed } }]) {
