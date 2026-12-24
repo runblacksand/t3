@@ -19,33 +19,45 @@ because it requests no timestamp.
 
 ## Set it up
 
+`install.sh` sets up a certificate on its own: your Apple Development certificate if
+your login keychain has one, and otherwise a [self-signed one](#the-self-signed-fallback).
+It stays on this Mac. To switch from the self-signed one:
+
 1. In Xcode, open **Settings → Accounts** and add your Apple Account. Select
    "(Personal Team)", then choose **Manage Certificates → + → Apple Development**.
-2. Run `blacksand t3 signing adopt --vault Personal`. It exports the certificate,
-   which macOS asks you to allow, and adds Apple's intermediate certificate. It
-   stores both in 1Password as the item "Blacksand T3 code signing", in the vault
-   that `--vault` names. It replaces any existing item. It also installs both
-   certificates into `state/signing.keychain-db`. That keychain is separate from
-   your login keychain. Its random password is in `state/signing.keychain-pass`
-   (mode 600).
-3. On other Macs, `install.sh` fetches the certificate from 1Password. So does
-   `blacksand t3 signing import --vault Personal`.
-4. After the first build signed with it, click **Always Allow** on both prompts, one
+2. Run `blacksand t3 signing adopt`. It exports the certificate, which macOS asks you
+   to allow, and adds Apple's intermediate certificate. It installs both into
+   `state/signing.keychain-db`. That keychain is separate from your login keychain.
+   Its random password is in `state/signing.keychain-pass` (mode 600).
+3. After the first build signed with it, click **Always Allow** on both prompts, one
    for the app and one for its helper. You do this once per Mac.
 
-`install.sh` does this for you on each Mac. It imports the certificate if 1Password
-has it. If not, it adopts an Apple Development certificate from your login keychain
-if there's one. Otherwise, it creates a self-signed fallback. It reads the vault
-from `BLACKSAND_T3_VAULT`, which defaults to `Personal`, and passes it on as
-`--vault`. Without `--vault`, `signing adopt`, `import` and `init` name no vault,
-and the 1Password CLI picks your built-in vault.
+## Share it with your other Macs (optional)
+
+1Password can carry one certificate to all your Macs, so only one of them needs Xcode.
+It needs the 1Password app, with **Settings → Developer → Integrate with 1Password CLI**
+on. Name the vault to use; its name depends on your account, for example `Personal` or
+`Private`.
+
+```sh
+blacksand t3 signing adopt --vault Personal                        # the Mac that has the certificate
+BLACKSAND_T3_VAULT=Personal tooling/blacksand-t3/install.sh        # a new Mac
+blacksand t3 signing import --vault Personal                       # a Mac that's already set up
+```
+
+`adopt` stores it as the item "Blacksand T3 code signing" and replaces any existing one.
+With `BLACKSAND_T3_VAULT` set, `install.sh` imports that item if the vault has it, and
+otherwise shares the certificate it sets up. Without a vault, nothing here calls 1Password.
+
+This is for convenience. Each Mac signs with the copy in its own `state/` folder, so
+1Password doesn't guard that copy.
 
 ## What 1Password holds
 
 The item is one file, `blacksand-signing.json`: the certificate and its key as a
 PKCS#12 file, with the passphrase it was exported with. `security import` refuses a
 PKCS#12 file without a passphrase, so `adopt` and `init` generate a random one for
-each bundle. 1Password is what protects the key. The passphrase reaches `openssl`
+each bundle. 1Password is what protects the key there. The passphrase reaches `openssl`
 through its environment and `security` through its standard input, never a command
 line.
 
@@ -57,9 +69,10 @@ with a new bundle instead.
 
 ## Renewal
 
-The certificate expires after a year. Renew it in Xcode and run `signing adopt
---vault Personal` again. Then run `blacksand t3 signing import --vault Personal` on
-every other Mac, in the account that installed blacksand-t3 there. Adopting on one
+The certificate expires after a year. Renew it in Xcode and run `signing adopt`
+again. If you share it, add `--vault Personal`, then run
+`blacksand t3 signing import --vault Personal` on every other Mac, in the account that
+installed blacksand-t3 there. Adopting on one
 Mac doesn't update another Mac's keychain. `blacksand t3 signing status` shows the
 identity and its hash on each Mac.
 
@@ -67,7 +80,5 @@ identity and its hash on each Mac.
 
 `signing init` creates a self-signed certificate. It works, but Keychain asks again
 after every update. `blacksand t3 status` then says `(self-signed: Keychain prompts
-after each update)`. Trusting that certificate asks for your password in a dialog.
-So run `signing init` in Terminal at the Mac, and do the same for `install.sh`,
-which may run it. Over SSH, it fails with "The authorization was denied since no
-user interaction was possible".
+after each update)`. macOS isn't told to trust the certificate, because signing and
+Keychain only need it to be the same one each time.

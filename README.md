@@ -32,7 +32,7 @@ run in separate macOS accounts on an always-on host, reached from the desktop ap
 ## Install
 
 Check the [prerequisites](tooling/blacksand-t3/docs/getting-started/prerequisites.md): on a
-Mac, that includes Homebrew and the 1Password app. Then, as your own user, not root:
+Mac, that includes Homebrew. Then, as your own user, not root:
 
 ```sh
 git clone https://github.com/runblacksand/t3.git blacksand-t3

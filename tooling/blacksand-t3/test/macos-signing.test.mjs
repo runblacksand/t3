@@ -67,14 +67,14 @@ test("a zero-exit copy with permission errors refuses staging before signing", a
 
 // `blacksand t3 signing`, with the same fixtures: `op` holds one document, and
 // openssl's `-out` writes a placeholder p12.
-async function signingCommand(sub, { document = null, env = {} } = {}) {
+async function signingCommand(sub, { document = null, env = {}, vault = "Fixture", ready = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blacksand-signing-test-"));
   const state = path.join(dir, "state"); fs.mkdirSync(state);
   fs.writeFileSync(path.join(state, "signing.keychain-db"), "fixture keychain");
   fs.writeFileSync(path.join(state, "signing.keychain-pass"), "fixture password", { mode: 0o600 });
   const calls = [];
   const stored = [];
-  let held = document;
+  let held = document, installed = ready;
   const command = (cmd, args, options = {}) => {
     calls.push([cmd, args, options]);
     if (cmd === "op" && args[0] === "item" && args[1] === "get") return { status: held === null ? 1 : 0, stdout: "", stderr: "" };
@@ -84,7 +84,8 @@ async function signingCommand(sub, { document = null, env = {} } = {}) {
       stored.push({ how: args[1], name: args[args.indexOf("--file-name") + 1], bundle: JSON.parse(held.toString("utf8")) });
     }
     if (cmd === "/usr/bin/openssl" && args.includes("-out")) fs.writeFileSync(args[args.indexOf("-out") + 1], "fixture p12");
-    const listing = cmd === "security" && args[0] === "find-identity" ? `1) ${"A".repeat(40)} "Blacksand T3 Local Signing"\n` : "";
+    if (cmd === "security" && /^"import"/.test(options.input ?? "")) installed = true;
+    const listing = installed && cmd === "security" && args[0] === "find-identity" ? `1) ${"A".repeat(40)} "Blacksand T3 Local Signing"\n` : "";
     return { status: 0, stdout: listing, stderr: "" };
   };
   globalThis.__blacksandSigningFixture = { spawnSync: command, run: command, capture: (cmd, args, options) => (command(cmd, args, options), "subject=CN=fixture"), log: () => {} };
@@ -100,7 +101,7 @@ async function signingCommand(sub, { document = null, env = {} } = {}) {
   try {
     const { default: platform } = await import(dataModule(source));
     let error;
-    try { await platform.commands.signing({ vault: "Fixture" }, sub); } catch (caught) { error = caught; }
+    try { await platform.commands.signing({ vault }, sub); } catch (caught) { error = caught; }
     return { calls, stored, error };
   } finally {
     console.log = log;
@@ -143,6 +144,20 @@ test("each new bundle gets its own random passphrase, stored with its p12", asyn
     assert.equal(used.imports.length, 1);
   }
   assert.notEqual(first.stored[0].bundle.passphrase, second.stored[0].bundle.passphrase);
+});
+
+test("without a vault the certificate stays on this Mac and 1Password is never called", async () => {
+  const result = await signingCommand("init", { vault: null, ready: false });
+  assert.equal(result.error, undefined);
+  assert.equal(passphrasesOf(result.calls).imports.length, 1, "installed here");
+  assert.ok(!JSON.stringify(result.calls).includes("add-trusted-cert"), "macOS is never told to trust it");
+  assert.ok(result.calls.every(([cmd]) => cmd !== "op"));
+  const again = await signingCommand("init", { vault: null });
+  assert.match(again.error?.message ?? "", /already signs with Blacksand T3 Local Signing/);
+  assert.deepEqual(passphrasesOf(again.calls).imports, []);
+  const unnamed = await signingCommand("import", { vault: null });
+  assert.match(unnamed.error?.message ?? "", /name the vault/);
+  assert.ok(unnamed.calls.every(([cmd]) => cmd !== "op"));
 });
 
 test("import installs a bundle with the passphrase it carries, and stores nothing", async () => {

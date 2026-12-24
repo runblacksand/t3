@@ -2,8 +2,8 @@
 # blacksand-t3 installer for macOS and Linux. Safe to rerun: every step checks
 # before acting.
 #
-#   ./install.sh [--role ui|host|both] [--unisolated-build] [--no-schedule]   # hourly update check (macOS: vault "Personal")
-#   BLACKSAND_T3_UPDATE_DAY=daily BLACKSAND_T3_UPDATE_HOUR=6 BLACKSAND_T3_VAULT=Other ./install.sh
+#   ./install.sh [--role ui|host|both] [--unisolated-build] [--no-schedule]   # hourly update check
+#   BLACKSAND_T3_UPDATE_DAY=daily BLACKSAND_T3_UPDATE_HOUR=6 BLACKSAND_T3_VAULT=Personal ./install.sh
 #
 # Run it as yourself, not with sudo: it asks for sudo for the steps that need it.
 #
@@ -18,9 +18,10 @@
 #         standby lane), e.g.:
 #         sudo scripts/add-agent-account.sh agent-standby --loopback-only --key ~/.ssh/blacksand.pub
 #
-# macOS: installs missing tools with Homebrew, sets up the shared signing
-#   identity from 1Password (from your Apple Development certificate on the
-#   first Mac), builds, installs.
+# macOS: installs missing tools with Homebrew, sets up a signing certificate on
+#   this Mac (your Apple Development one if you have it), builds, installs.
+#   BLACKSAND_T3_VAULT names a 1Password vault to share that certificate through,
+#   so your other Macs sign with the same one.
 # Linux (Omarchy/Arch, Ubuntu/Debian, Fedora/RHEL): installs system packages
 #   with the distro package manager and Node 26 into your home directory, then
 #   builds and installs. No signing step: Linux keyrings don't tie access to an
@@ -84,9 +85,8 @@ case "$ROLE" in ui | host | both) ;; *) printf 'unknown role: %s (ui, host or bo
 HOUR="${BLACKSAND_T3_UPDATE_HOUR:-4}"
 # Hourly: with pin.json a run builds only when the pin moved (security fixes within the hour).
 DAY="${BLACKSAND_T3_UPDATE_DAY:-hourly}"
-VAULT="${BLACKSAND_T3_VAULT:-Personal}"
+VAULT="${BLACKSAND_T3_VAULT:-}"
 OP_ITEM="Blacksand T3 code signing"
-ONEPASSWORD_APP="${BLACKSAND_T3_ONEPASSWORD_APP:-/Applications/1Password.app}"
 have() { command -v "$1" >/dev/null 2>&1; }
 # Every Blacksand process runs on Node 26, and on no other major (the release
 # manifest's range is >=26 <27). The floor is the oldest patched 26 release (Oct
@@ -467,15 +467,34 @@ homebrew_first() {
   hash -r
 }
 
-# A first install keeps its signing certificate in 1Password. Say so before
-# installing anything else, not halfway through.
-need_1password() {
-  [[ -e state/signing.keychain-db || -d "$ONEPASSWORD_APP" ]] ||
-    die "blacksand-t3 needs the 1Password app: it keeps this Mac's code-signing certificate there. Install it from https://1password.com/downloads/mac, sign in, turn on Settings → Developer → \"Integrate with 1Password CLI\", then rerun ./install.sh"
+# A first install's code-signing certificate. It stays on this Mac unless
+# BLACKSAND_T3_VAULT names a 1Password vault to share it through.
+mac_signing() {
+  local vault=()
+  if [[ -n "$VAULT" ]]; then
+    vault=(--vault "$VAULT")
+    have op || { say "Installing the 1Password CLI"; brew install --cask 1password-cli; }
+    op vault get "$VAULT" >/dev/null 2>&1 ||
+      die "Can't open the 1Password vault \"$VAULT\" that BLACKSAND_T3_VAULT names. Check its name, and that 1Password → Settings → Developer → \"Integrate with 1Password CLI\" is on, then rerun ./install.sh. To keep the certificate on this Mac only, unset BLACKSAND_T3_VAULT"
+    if op item get "$OP_ITEM" --vault "$VAULT" >/dev/null 2>&1; then
+      say "Importing the shared signing identity from 1Password ($VAULT)"
+      bin/t3 signing import "${vault[@]}"
+      return
+    fi
+  fi
+  # ${vault[@]+...}: macOS's bash 3.2 calls an empty array unset.
+  if security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db" |
+    grep -qE '"(Apple Development|Developer ID Application): '; then
+    say "Signing with your Apple Development certificate${VAULT:+, shared through 1Password ($VAULT)}"
+    bin/t3 signing adopt ${vault[@]+"${vault[@]}"}
+  else
+    say "No Apple Development certificate found; creating a self-signed one"
+    say "Keychain will ask again after each update until you add one (tooling/blacksand-t3/docs/install/signing-macos.md)"
+    bin/t3 signing init ${vault[@]+"${vault[@]}"}
+  fi
 }
 
 mac_setup() {
-  need_1password
   if ! xcode-select -p >/dev/null 2>&1; then
     xcode-select --install >/dev/null 2>&1 || true
     die "Install the Xcode Command Line Tools (a dialog should have opened), then rerun ./install.sh"
@@ -513,21 +532,7 @@ mac_setup() {
   problem="$(git_problem)" || die "$problem (git on PATH: $(command -v git || echo none)). Run: brew install git$([[ "$(command -v git)" == "$NODE_BIN/git" ]] && echo ", and remove the older git from $NODE_BIN, the selected Node's directory, which stays first on PATH")"
 
   if bin/t3 signing status | grep -q "not set up"; then
-    have op || { say "Installing the 1Password CLI"; brew install --cask 1password-cli; }
-    op vault list >/dev/null 2>&1 ||
-      die "Turn on 1Password → Settings → Developer → \"Integrate with 1Password CLI\", then rerun ./install.sh"
-    if op item get "$OP_ITEM" --vault "$VAULT" >/dev/null 2>&1; then
-      say "Importing the shared signing identity from 1Password ($VAULT)"
-      bin/t3 signing import --vault "$VAULT"
-    elif security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db" |
-      grep -qE '"(Apple Development|Developer ID Application): '; then
-      say "Sharing your Apple Development certificate through 1Password ($VAULT)"
-      bin/t3 signing adopt --vault "$VAULT"
-    else
-      say "No Apple Development certificate found; creating a self-signed one in \"$VAULT\""
-      say "Keychain will ask again after each update until you run: blacksand t3 signing adopt --vault \"$VAULT\" (tooling/blacksand-t3/docs/install/signing-macos.md)"
-      bin/t3 signing init --vault "$VAULT"
-    fi
+    mac_signing
   else
     say "Signing certificate already set up"
   fi

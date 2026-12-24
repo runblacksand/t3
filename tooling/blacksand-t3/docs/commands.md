@@ -40,7 +40,7 @@ This page is a reference, not a block to paste.
 | `blacksand t3 schedule --day monday --hour 4` | schedule them weekly at 4:00, or daily with `--day daily` |
 | `blacksand t3 unschedule` | turn off scheduled updates |
 | `blacksand t3 configure --role host` | save the role (`ui`, `host` or `both`) and install locations. `install.sh` runs it |
-| `blacksand t3 signing status` | show the signing identity (macOS). `signing adopt`, `signing import` and `signing init` also exist, each with `--vault V` |
+| `blacksand t3 signing status` | show the signing identity (macOS). `signing adopt` and `signing init` set one up on this Mac; with `--vault V` they also share it through 1Password, and `signing import --vault V` fetches it |
 
 `configure --role` saves the role. To move the scheduled job too, run `schedule`
 afterwards, or rerun `install.sh`. The app runs `apply` to install a staged build once
@@ -80,7 +80,7 @@ yourself.
 | Variable | Effect |
 |---|---|
 | `BLACKSAND_T3_UPDATE_DAY`, `BLACKSAND_T3_UPDATE_HOUR` | `install.sh`'s schedule (`hourly`, `daily` or a weekday) |
-| `BLACKSAND_T3_VAULT` | `install.sh`'s 1Password vault for the signing certificate (default `Personal`) |
+| `BLACKSAND_T3_VAULT` | the 1Password vault `install.sh` shares the signing certificate through (unset: it stays on this Mac) |
 | `BLACKSAND_T3_HOME`, `BLACKSAND_T3_APPS`, `BLACKSAND_T3_UPDATE_REQUESTS`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` | install locations ([desktop](install/desktop.md#changing-role-or-locations)) |
 | `BLACKSAND_T3_MIN_AGE_DAYS` | minimum days on npm, at least one day for an existing name or three for a new name |
 | `BLACKSAND_T3_PROVIDER_MIN_AGE_HOURS` | minimum age, in hours, of a provider CLI version the local provider check accepts (default 4; 0 turns the wait off) |

@@ -658,6 +658,36 @@ echo "GIT=$(command -v git)"`;
   return { result, brew, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
 }
 
+test("a first install keeps its signing certificate on this Mac, and uses 1Password only for the vault you name", () => {
+  const run = ({ vault = "", apple = false, opens = true, held = false }) => {
+    const dir = tmp();
+    fs.mkdirSync(path.join(dir, "bin"));
+    fs.writeFileSync(path.join(dir, "bin/t3"), '#!/bin/sh\necho "t3 $*"\n', { mode: 0o755 });
+    return bash(`
+cd ${JSON.stringify(dir)}
+VAULT=${JSON.stringify(vault)}
+security() { ${apple ? "echo '1) ABC \"Apple Development: someone (TEAM)\"'" : ":"}; }
+brew() { echo "brew $*"; }
+op() { echo "op $*" >&2; case "$1" in vault) ${opens} ;; item) ${held} ;; esac; }
+set -u
+mac_signing`);
+  };
+  const calls = ({ stdout }) => stdout.split("\n").filter((line) => line.startsWith("t3 "));
+  for (const apple of [false, true]) {
+    const local = run({ apple });
+    assert.equal(local.status, 0, local.stderr);
+    assert.deepEqual(calls(local), [apple ? "t3 signing adopt" : "t3 signing init"]);
+    assert.doesNotMatch(local.stderr + local.stdout, /op |1Password|brew/);
+  }
+  assert.deepEqual(calls(run({ vault: "My Vault" })), ["t3 signing init --vault My Vault"]);
+  assert.deepEqual(calls(run({ vault: "Private", apple: true })), ["t3 signing adopt --vault Private"]);
+  assert.deepEqual(calls(run({ vault: "Private", apple: true, held: true })), ["t3 signing import --vault Private"]);
+  const missing = run({ vault: "Personal", opens: false });
+  assert.equal(missing.status, 1);
+  assert.deepEqual(calls(missing), []);
+  assert.match(missing.stderr, /Can't open the 1Password vault "Personal"[\s\S]*unset BLACKSAND_T3_VAULT/);
+});
+
 test("on macOS, Apple's git makes install.sh install Homebrew's and put Homebrew first on PATH, for this run and what it sets up", () => {
   const fresh = macSetup({});
   assert.equal(fresh.result.status, 0, fresh.result.stderr);

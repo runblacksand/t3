@@ -59,7 +59,7 @@ const SIGNING_KEYCHAIN = path.join(STATE, "signing.keychain-db");
 const SIGNING_KEYCHAIN_PASS = path.join(STATE, "signing.keychain-pass");
 const SIGNING_CN = "Blacksand T3 Local Signing";
 const OP_ITEM = "Blacksand T3 code signing";
-// What 1Password holds: a signing bundle, the p12 with the passphrase it was
+// What 1Password holds, when a vault is named: a signing bundle, the p12 with the passphrase it was
 // exported with. 1Password is what protects it; the passphrase exists only
 // because `security import` rejects passphrase-less p12s, so each bundle gets a
 // random one of its own and no passphrase is ever in source.
@@ -81,7 +81,8 @@ const withPass = (pass) => ({ env: { ...process.env, [PASS_ENV]: pass } });
 // an Apple-issued identity (a free Apple Development certificate is enough)
 // stops the Safe Storage prompts after updates. The self-signed identity
 // remains as a fallback. The identity lives in a dedicated keychain so the
-// scheduled job can sign without prompts, and travels between Macs via 1Password.
+// scheduled job can sign without prompts. Naming a 1Password vault (`--vault`)
+// also keeps it there, for your other Macs; without one it never leaves this Mac.
 
 const APPLE_IDENTITY = /^(Apple Development|Developer ID Application): /;
 
@@ -138,13 +139,13 @@ function signingIdentity() {
   const pass = fs.readFileSync(SIGNING_KEYCHAIN_PASS, "utf8").trim();
   securityWithPassword(["unlock-keychain", "-p", pass, SIGNING_KEYCHAIN], pass, { check: false });
   const apple = listIdentities(SIGNING_KEYCHAIN, { validOnly: false }).find((id) => APPLE_IDENTITY.test(id.name) && chainsToApple(id));
-  return apple ?? listIdentities(SIGNING_KEYCHAIN).find((id) => id.name === SIGNING_CN) ?? null;
+  return apple ?? listIdentities(SIGNING_KEYCHAIN, { validOnly: false }).find((id) => id.name === SIGNING_CN) ?? null;
 }
 
 function sign(appPath) {
   const identity = signingIdentity();
   if (!identity) {
-    throw new Error("no configured signing identity; run `blacksand t3 signing adopt` or `signing import` before staging the app");
+    throw new Error("no configured signing identity; run ./install.sh, or `blacksand t3 signing adopt`, before staging the app");
   }
   // codesign only resolves identities (and Apple's intermediate) from keychains
   // on the user search list, even with --keychain. Add ours for this one call.
@@ -171,7 +172,6 @@ function requireOp() {
 }
 
 const openssl = (args, opts = {}) => run("/usr/bin/openssl", args, { stdio: "ignore", ...opts });
-const isSelfSigned = (certPem) => subjectOf(certPem) === issuerOf(certPem);
 
 /** Writes a signing bundle: the p12 and its passphrase, as one file for 1Password. */
 function writeBundle(file, p12, passphrase) {
@@ -216,7 +216,10 @@ function storeBundle(file, exists, vaultArgs) {
   else run("op", ["document", "create", file, "--title", OP_ITEM, "--file-name", BUNDLE_FILE, ...vaultArgs]);
 }
 
-/** Imports a p12 into the dedicated keychain; trusts it for code signing if self-signed. */
+/**
+ * Imports a p12 into the dedicated keychain. A self-signed one is never made trusted: codesign
+ * and the Keychain need only the same certificate each time, not one macOS trusts.
+ */
 function installIdentity(p12, passphrase) {
   if (!fs.existsSync(SIGNING_KEYCHAIN)) {
     const pass = crypto.randomBytes(24).toString("base64url");
@@ -229,12 +232,6 @@ function installIdentity(p12, passphrase) {
   securityWithPassword(["unlock-keychain", "-p", pass, SIGNING_KEYCHAIN], pass);
   securityWithPassword(["import", p12, "-k", SIGNING_KEYCHAIN, "-P", passphrase, "-T", "/usr/bin/codesign"], passphrase);
   securityWithPassword(["set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", pass, SIGNING_KEYCHAIN], pass, { check: false });
-  const certPem = path.join(path.dirname(p12), "cert.pem");
-  openssl(["pkcs12", "-in", p12, "-clcerts", "-nokeys", "-passin", `env:${PASS_ENV}`, "-out", certPem], withPass(passphrase));
-  if (isSelfSigned(certPem)) {
-    log("trusting the self-signed certificate for code signing (macOS will ask for your password once)");
-    run("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "codeSign", "-k", SIGNING_KEYCHAIN, certPem]);
-  }
   const identity = signingIdentity();
   if (!identity) throw new Error("certificate imported but codesign still sees no valid identity");
   log(`signing identity ready: ${identity.name} (${identity.hash.slice(0, 10)})`);
@@ -297,7 +294,7 @@ function findIssuer(certPem, tmp) {
 /**
  * Takes the Apple Development (or Developer ID) identity Xcode created in the
  * login keychain, bundles it with Apple's intermediate so Macs without Xcode
- * can sign with it, stores it in 1Password and installs it here.
+ * can sign with it. With a vault, 1Password gets a copy.
  */
 function adoptAppleIdentity(tmp, vaultArgs) {
   const login = path.join(os.homedir(), "Library", "Keychains", "login.keychain-db");
@@ -334,13 +331,17 @@ function adoptAppleIdentity(tmp, vaultArgs) {
   const p12 = path.join(tmp, "blacksand-signing.p12");
   const passphrase = newPassphrase();
   openssl(["pkcs12", "-export", "-inkey", keyPem, "-in", certPem, "-certfile", chainPem, "-name", name, "-out", p12, "-passout", `env:${PASS_ENV}`], withPass(passphrase));
-  const exists = childProcess.spawnSync("op", ["item", "get", OP_ITEM, ...vaultArgs], { stdio: "ignore" }).status === 0;
-  storeBundle(writeBundle(path.join(tmp, BUNDLE_FILE), p12, passphrase), exists, vaultArgs);
+  if (vaultArgs.length) {
+    const exists = childProcess.spawnSync("op", ["item", "get", OP_ITEM, ...vaultArgs], { stdio: "ignore" }).status === 0;
+    storeBundle(writeBundle(path.join(tmp, BUNDLE_FILE), p12, passphrase), exists, vaultArgs);
+  }
   return { p12, passphrase };
 }
 
 function createSelfSigned(tmp, vaultArgs) {
-  if (childProcess.spawnSync("op", ["item", "get", OP_ITEM, ...vaultArgs], { stdio: "ignore" }).status === 0) {
+  const existing = vaultArgs.length ? null : signingIdentity();
+  if (existing) throw new Error(`this Mac already signs with ${existing.name}; \`blacksand t3 signing adopt\` replaces it with an Apple Development certificate`);
+  if (vaultArgs.length && childProcess.spawnSync("op", ["item", "get", OP_ITEM, ...vaultArgs], { stdio: "ignore" }).status === 0) {
     throw new Error(`"${OP_ITEM}" already exists in 1Password; use \`blacksand t3 signing import\``);
   }
   const cnf = path.join(tmp, "cert.cnf");
@@ -359,7 +360,7 @@ function createSelfSigned(tmp, vaultArgs) {
   const passphrase = newPassphrase();
   openssl(["req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", key, "-out", cert, "-days", "3650", "-config", cnf]);
   openssl(["pkcs12", "-export", "-inkey", key, "-in", cert, "-out", p12, "-passout", `env:${PASS_ENV}`], withPass(passphrase));
-  storeBundle(writeBundle(path.join(tmp, BUNDLE_FILE), p12, passphrase), false, vaultArgs);
+  if (vaultArgs.length) storeBundle(writeBundle(path.join(tmp, BUNDLE_FILE), p12, passphrase), false, vaultArgs);
   return { p12, passphrase };
 }
 
@@ -371,8 +372,9 @@ async function cmdSigning(opts, sub) {
       console.log(identity ? `signing: ${identity.name} (${identity.hash})` : "signing: not set up (signing required)");
       return;
     }
-    requireOp();
     const vaultArgs = opts.vault ? ["--vault", opts.vault] : [];
+    if (sub === "import" && !opts.vault) throw new Error("signing import reads 1Password; name the vault: blacksand t3 signing import --vault <name>");
+    if (opts.vault) requireOp();
     let bundle;
     if (sub === "adopt") {
       bundle = adoptAppleIdentity(tmp, vaultArgs);
@@ -556,7 +558,7 @@ export default {
 
   statusLines() {
     const identity = signingIdentity();
-    if (!identity) return ["signing:   required (run `blacksand t3 signing adopt` or `signing import`)"];
+    if (!identity) return ["signing:   required (run ./install.sh, or `blacksand t3 signing adopt`)"];
     const note = APPLE_IDENTITY.test(identity.name) ? "" : " (self-signed: Keychain prompts after each update)";
     return [`signing:   ${identity.name} (${identity.hash.slice(0, 10)})${note}`];
   },
@@ -564,7 +566,7 @@ export default {
   /** Fails fast (<1 s) before fetching/building when no macOS signing identity is configured. */
   checkSigningReady() {
     if (!signingIdentity()) {
-      throw new Error("no configured signing identity; run `blacksand t3 signing adopt` or `signing import` before updating");
+      throw new Error("no configured signing identity; run ./install.sh, or `blacksand t3 signing adopt`, before updating");
     }
   },
 

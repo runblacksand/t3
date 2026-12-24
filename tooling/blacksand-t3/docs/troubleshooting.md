@@ -133,9 +133,6 @@ These messages appear in the log. Only "refused" also sends a notification.
   ([build account](building/build-account.md)).
 - **`install.sh` stops on Linux and asks for a newer git.** Install git 2.55.0 or
   later ([prerequisites](getting-started/prerequisites.md#linux)), then rerun it.
-- **`signing init` fails over SSH with "The authorization was denied since no user
-  interaction was possible".** Run `install.sh`, or `signing init`, in Terminal at
-  the Mac.
 - **You see "blacksand-t3 is not installed on this host".** Run
   `tooling/blacksand-t3/install.sh --role host` on that host. The app must be in
   `/Applications`.
