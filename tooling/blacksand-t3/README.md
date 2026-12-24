@@ -88,11 +88,16 @@ what Linux would need for the others.
 ## Quick start
 
 Check the [prerequisites](docs/getting-started/prerequisites.md) first. Git must be
-2.55.0 or later before you clone. Then clone with the block in
-[cloning](docs/install/clone.md#put-it-at-the-commit-you-trust), not a plain `git clone`: it
-checks out nothing until your system's `git` and `ssh-keygen` have checked the history
-against the first commit, keys and checkpoint of an independently published anchor.
-**No anchor is published for this repository yet.** Wait for one before you install. Then run `tooling/blacksand-t3/install.sh`. For a desktop plus an always-on host, follow
+2.55.0 or later before you clone. Then:
+
+```sh
+git clone https://github.com/runblacksand/t3.git blacksand-t3
+cd blacksand-t3
+tooling/blacksand-t3/install.sh
+```
+
+[Cloning](docs/install/clone.md) shows how to check who signed your clone first, if you want
+to. For a desktop plus an always-on host, follow
 [the worked example](docs/getting-started/example-desktop-and-host.md).
 
 ## If the app won't start

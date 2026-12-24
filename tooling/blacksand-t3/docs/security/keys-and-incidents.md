@@ -66,9 +66,9 @@ Two commits, so the new key has signed something machines take before the old on
 3. **Commit B**, signed with the **new** key: remove the old key from both. It's judged by
    A's list, which holds the new key, so it shows the new key works. Push it. From then on,
    the old key is refused.
-4. Remove the old key from the GitHub account. The genesis signer in
-   [cloning](../install/clone.md) stays as it is: the root doesn't change. Once there's a
-   published anchor, advance its checkpoint to B or later.
+4. Remove the old key from the GitHub account, and replace the fingerprint wherever you publish
+   it outside GitHub. The fingerprints in [cloning](../install/clone.md) and `SECURITY.md`
+   change with commit B; `scripts/signers.test.ts` checks them. The root doesn't change.
 
 ### Why SSH signatures, not Sigstore
 
@@ -82,15 +82,15 @@ public transparency log for good.
 The repository starts with a single reviewed first commit, with no history before it and
 none shared with Blacksand's core repository. Its `.allowed_signers` lists only the
 maintainer's key, and that key signs it. Its SHA isn't written anywhere in the repository,
-since a commit can't hold its own SHA: every check that needs the root takes it from an
-independently published anchor (the root SHA, the signer and a current checkpoint) or from
-your own records (`--root`). **No anchor is published for this repository yet.**
+since a commit can't hold its own SHA: a check that needs a particular root takes it from
+your own records (`--root`). An install takes the root its first clone had, and never moves
+to a history with another one.
 
 If the root ever turns out to hold private data or a key that shouldn't be there, a
 forward fix leaves that in the first commit for good. Then the repository is deleted and
 replaced, following GitHub's guidance on removing sensitive data; a new root is cut and
-published with an incident notice that supersedes the old checkpoint; and every install is
-anchored again by hand ([cloning](../install/clone.md)).
+published with an incident notice; and every install starts again from a new clone
+([cloning](../install/clone.md)).
 
 ## Playbooks
 
@@ -121,7 +121,7 @@ Machines keep what they have and refuse anything new.
 1. Remove the lost key from the GitHub account.
 2. Cut a new root signed by a new key, as [the public root](#the-public-root) describes,
    and publish it with an incident notice.
-3. Anchor every machine again from a new clone ([cloning](../install/clone.md)).
+3. Set up every machine again from a new clone ([cloning](../install/clone.md)).
 
 ### The signing key is stolen, or a hostile signed commit landed
 
@@ -132,11 +132,12 @@ Machines keep what they have and refuse anything new.
 3. **If nothing hostile reached `main`**, rotate as [above](#rotating-the-signing-key),
    signing the rotation with the old key from a clean machine, before anyone else can.
 4. **If a hostile signed commit reached `main`**, machines that took it ran it: treat
-   their accounts as exposed, rotate what they could read, and anchor them again from a
+   their accounts as exposed, rotate what they could read, and set them up again from a
    new clone. The thief's key could also have rewritten `.allowed_signers`, so the
    history after the last good commit can't be trusted: cut a new root as
    [the public root](#the-public-root) describes, and publish it with an incident notice.
-5. Publish an incident notice either way, with the anchor once there is one.
+5. Publish an incident notice either way, with the new key's fingerprint, also somewhere
+   outside GitHub.
 
 ### A machine was lost or stolen
 

@@ -33,6 +33,19 @@ signature checks accept.
 - **Left out:** the core's local landing and push scripts, its GitHub rulesets and their
   checker, the trust profile of contributor keys, and the hardware-key PIN helper.
 
+## Amendment (2026-12-24): installing needs no published anchor
+
+This decision first said nothing installs from here until an anchor (the root, signer and a
+checkpoint) is published outside GitHub. The owner dropped that. It protected only a first
+clone, only if the GitHub account were taken over, and most people would have found the anchor
+through this repository's own README. Meanwhile it told everyone not to install.
+
+The first clone now trusts GitHub, like any project's. The signature checks are unchanged, and
+they protect every update after it. The signing key's fingerprint is what's published outside
+GitHub, for anyone who wants to check a first clone, and a passkey or hardware key on the
+GitHub account guards against the takeover itself. If the account is taken over anyway, new
+installs are at risk until it's noticed; existing ones aren't.
+
 ## Consequences
 
 - **Simpler custody, weaker key.** A day-to-day key that unlocks without a hardware touch can
