@@ -30,7 +30,11 @@ const HOLDS = {
 export const holdLine = ({ version, needs, detail }) =>
   `${releaseName(version)} is on hold. ${typeof detail === "string" && DETAIL.test(detail) ? detail : (HOLDS[needs] ?? "The updater needs your attention.")}`;
 /** `hold`: a newer release's hold nobody was told about yet. */
-const besides = (hold) => (hold ? ` ${releaseName(hold.ref)} still needs a ${hold.needs === "fix" ? "rule fix" : "security review"}.` : "");
+const besides = (hold) => {
+  if (!hold) return "";
+  if (hold.detail) return ` ${holdLine({ version: hold.ref, needs: hold.needs, detail: hold.detail })}`;
+  return ` ${releaseName(hold.ref)} still needs a ${hold.needs === "fix" ? "rule fix" : "security review"}.`;
+};
 const staying = (current) => (current ? ` You're still on ${releaseName(current)}.` : "");
 
 export const banners = {

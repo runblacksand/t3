@@ -29,6 +29,9 @@ test("every notice is short, plain and says which version you're on when an upda
   const ready = "0.1.18-nightly.20261224.6725", hold = { ref: "v" + next, needs: "maintainer", message: "<b>x</b>" };
   assert.equal(banners.ready(ready, "", hold)[1], "Restart from the sidebar to install Nightly 6725. Nightly 6733 still needs a security review.");
   assert.equal(banners.installed(ready, "", { ...hold, needs: "fix" })[1], "You're on Nightly 6725. Nightly 6733 still needs a rule fix.");
+  const repeat = { ...hold, detail: "2 addresses need review: a.dev and b.dev. They held Nightly 6722 too." };
+  assert.equal(banners.ready(ready, "", repeat)[1], "Restart from the sidebar to install Nightly 6725. Nightly 6733 is on hold. 2 addresses need review: a.dev and b.dev. They held Nightly 6722 too.");
+  assert.equal(banners.installed(ready, "", repeat)[1], "You're on Nightly 6725. Nightly 6733 is on hold. 2 addresses need review: a.dev and b.dev. They held Nightly 6722 too.");
   assert.match(banners.held({ version: next, current: now, needs: "fix", ready })[1], /^Nightly 6733 is on hold\. A rule needs updating before it can install\. Restart from the sidebar to install Nightly 6725\.$/);
   assert.match(banners.held({ version: next, current: now, needs: "fix", installed: ready })[1], / You're now on Nightly 6725\.$/);
   assert.match(banners.failed({ reasonClass: "signing_failed", current: now })[1], /tries again every hour\. You're still on Nightly 6720\.$/);

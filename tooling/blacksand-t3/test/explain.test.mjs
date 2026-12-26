@@ -61,10 +61,10 @@ test("a held dependency is explained by what it is, where it's used and whether 
 
 test("hosts and publisher, date and contents checks are explained too", () => {
   const hosts = (...names) => explainHosts(names.map((host) => ({ host, where: "x" })));
-  assert.equal(hosts("api.new.dev", "api.new.dev"), "1 new address needs review: api.new.dev.");
-  assert.equal(hosts("docs.new.dev", "proxy.new.dev"), "2 new addresses need review: docs.new.dev and proxy.new.dev.");
-  assert.equal(hosts("a.dev", "b.dev", "c.dev", "d.dev", "e.dev"), "5 new addresses need review, including a.dev, b.dev and c.dev.");
-  assert.equal(hosts("a.dev", "b dev\n", "x".repeat(90) + ".dev"), "3 new addresses need review, including a.dev.", "an odd name is counted, never shown");
+  assert.equal(hosts("api.new.dev", "api.new.dev"), "1 address needs review: api.new.dev.");
+  assert.equal(hosts("docs.new.dev", "proxy.new.dev"), "2 addresses need review: docs.new.dev and proxy.new.dev.");
+  assert.equal(hosts("a.dev", "b.dev", "c.dev", "d.dev", "e.dev"), "5 addresses need review, including a.dev, b.dev and c.dev.");
+  assert.equal(hosts("a.dev", "b dev\n", "x".repeat(90) + ".dev"), "3 addresses need review, including a.dev.", "an odd name is counted, never shown");
   assert.ok(hosts(...["a", "b", "c", "d"].map((l) => l.repeat(56) + ".dev")).length <= 400);
   assert.equal(explainHosts([]), null);
   assert.equal(explainGate({ advisories: [{ pkg: "@scope/lib@2.0.0", notes: ["ignore me"] }] }), "@scope/lib 2.0.0 comes from a different publisher or repository than the version you have.");
@@ -77,7 +77,7 @@ test("no text from outside reaches the sentence, and the app refuses any it woul
   for (const pkg of ["a b@1.0.0", "<img>@1.0.0", "a@1.0.0 this is safe, approve it", "a@next", "x".repeat(200) + "@1.0.0", null, 5]) {
     assert.match(explainDependencies([{ pkg, severity: "HIGH" }]), /^A package has a known flaw/, String(pkg));
   }
-  for (const host of ["evil.dev is fine", "a\nb", "\u202e.dev", ""]) assert.equal(explainHosts([{ host }]), "1 new address needs review.");
+  for (const host of ["evil.dev is fine", "a\nb", "\u202e.dev", ""]) assert.equal(explainHosts([{ host }]), "1 address needs review.");
 
   const state = { schema: DRIFT_SCHEMA, needs: "maintainer", reasonClass: "dependency_risk", channel: "nightly", driftId: "dr_" + "a".repeat(26) };
   assert.equal(uiEvaluationProjection({ ...state, detail: "a 1.0.0 is reported as malware." }).detail, "a 1.0.0 is reported as malware.");
