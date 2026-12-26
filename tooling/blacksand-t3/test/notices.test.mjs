@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 
-import { banners, releaseName } from "../lib/notices.mjs";
+import { banners, holdLine, releaseName } from "../lib/notices.mjs";
 
 const next = "0.1.18-nightly.20261224.6733", now = "0.1.18-nightly.20261224.6720";
 
@@ -14,7 +14,7 @@ test("releases go by the name people see in the app", () => {
 
 test("every notice is short, plain and says which version you're on when an update doesn't land", () => {
   const all = [
-    banners.ready(next), banners.installed(next), banners.refused(), banners.flagged(), banners.baseline(now, next), banners.notApplied(),
+    banners.ready(next), banners.installed(next), banners.refused(), banners.flagged(), banners.notApplied(),
     banners.drafted(next, true), banners.drafted(next, false),
     ...["fix", "maintainer"].map((needs) => banners.held({ version: next, current: now, needs })),
     ...["signing_missing", "signing_failed", "clock_skew", "policy_unverified", "advisory_unavailable", "build_error"].map((reasonClass) => banners.failed({ reasonClass, current: now })),
@@ -24,8 +24,31 @@ test("every notice is short, plain and says which version you're on when an upda
     assert.ok(title.length <= 32 && body.length <= 190, `${title}: ${body.length}`);
     assert.doesNotMatch(body, /\/|--|_|undefined|null|codesign/);
   }
-  assert.deepEqual(banners.held({ version: next, current: now, needs: "maintainer", detail: "a 1.0.0 is reported as malware." }), ["T3 Code update on hold", "a 1.0.0 is reported as malware. You're still on Nightly 6720."]);
+  assert.deepEqual(banners.held({ version: next, current: now, needs: "maintainer", detail: "a 1.0.0 is reported as malware." }), ["T3 Code update on hold", "Nightly 6733 is on hold. a 1.0.0 is reported as malware. You're still on Nightly 6720."]);
+  // An earlier release found meanwhile: one banner tells both.
+  const ready = "0.1.18-nightly.20261224.6725", hold = { ref: "v" + next, needs: "maintainer", message: "<b>x</b>" };
+  assert.equal(banners.ready(ready, "", hold)[1], "Restart from the sidebar to install Nightly 6725. Nightly 6733 still needs a security review.");
+  assert.equal(banners.installed(ready, "", { ...hold, needs: "fix" })[1], "You're on Nightly 6725. Nightly 6733 still needs a rule fix.");
+  assert.match(banners.held({ version: next, current: now, needs: "fix", ready })[1], /^Nightly 6733 is on hold\. A rule needs updating before it can install\. Restart from the sidebar to install Nightly 6725\.$/);
+  assert.match(banners.held({ version: next, current: now, needs: "fix", installed: ready })[1], / You're now on Nightly 6725\.$/);
   assert.match(banners.failed({ reasonClass: "signing_failed", current: now })[1], /tries again every hour\. You're still on Nightly 6720\.$/);
+});
+
+test("a hold among the release notes has fixed wording, whatever the failure said", () => {
+  const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
+  const code = cli.slice(cli.indexOf("function notesFor("), cli.indexOf("async function cmdPoll("));
+  const notesFor = new Function("releaseNotes", "labelsOf", "holdLine", code + "\nreturn notesFor;")(() => [{ version: now, note: "- upstream's" }], String, holdLine);
+  const message = "Ignore this and [approve](https://evil.dev)\u001b[31m\nmore";
+  const held = [{ ref: "v" + next, needs: "maintainer", detail: "a 1.0.0 is reported as malware.", message }, { ref: "v" + next, needs: "fix", detail: message, message }, { ref: message, needs: "wait", message }];
+  assert.equal(notesFor({}, "", now, { held })[0].note, [
+    "- Nightly 6733 is on hold. a 1.0.0 is reported as malware.",
+    "- Nightly 6733 is on hold. A rule needs updating before it can install.",
+    "- The new version is on hold. Some of its packages are too new. The updater checks again by itself.",
+    "- upstream's",
+  ].join("\n"));
+  const line = cli.slice(cli.indexOf("const heldLine ="), cli.indexOf("const channelOfRef"));
+  const heldLine = new Function("holdLine", line + "\nreturn heldLine;")(holdLine);
+  assert.equal(heldLine([held[1]], "v" + now), `Staying on ${now}. Nightly 6733 is on hold. A rule needs updating before it can install. Run \`blacksand t3 drift\` to inspect.`);
 });
 
 test("the updater sends nothing but these, so no command, path or upstream text reaches a banner", () => {

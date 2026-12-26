@@ -216,7 +216,7 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
     }
     const known = knownHosts();
     const dead = defuseHosts(WORK, HOST_SCAN_DIRS, (host) => !isReservedHost(host) && !known.has(host.toLowerCase()));
-    if (dead.length) log(`rewrote ${dead.length} unfamiliar URL(s) in comments and unshipped files to .invalid: ${[...new Set(dead.map(({ host }) => host))].sort().join(", ")}`);
+    if (dead.length) log(`rewrote ${dead.length} unfamiliar URL(s) in sample text, comments and unshipped files to dead names: ${[...new Set(dead.map(({ host }) => host))].sort().join(", ")}`);
     if (strict.length || pnpm) {
       const failure = new StrictDrift(stopMessage({ strict, pnpm }), strict.length ? describe(strict) : null, {
         ruleIds: strict.map((failure) => failure.id).sort(),

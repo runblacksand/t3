@@ -70,6 +70,12 @@ export const features = [
     rules: ["build/linux-glibc-*"],
   },
   {
+    name: "inline-math-types",
+    label: "Inline math types",
+    description: "Supplies missing types for inline math; without it, a release that still needs them fails the typecheck and stays on hold",
+    rules: ["shared/inline-math-types"],
+  },
+  {
     name: "claude-usage-limits",
     label: "Claude usage limits probe",
     description: "Unsets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC only on T3's short-lived Claude usage probe (keeping telemetry, error reporting, and auto-updates off, and keeping chat sessions in essential-traffic-only mode)",

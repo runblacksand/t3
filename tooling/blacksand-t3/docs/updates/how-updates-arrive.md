@@ -26,11 +26,14 @@ First installs retain their recovery path to the signed floor.
 
 The sidebar shows an amber warning until you choose **Acknowledge**. The small
 amber dot still opens the details. A different finding or release restores the
-warning. The popover says in a sentence what holds the release. **Review in
+warning. The popover says in a sentence what holds the release, naming up to
+three unreviewed addresses. It also says when later checks haven't run yet, and
+which build a restart would install meanwhile. A new hold sends a notification,
+combined with the one for an earlier release when that's ready too. **Review in
 worktree** opens one prompt for all broken rules on that commit. On a security
 hold the button is **Investigate**: the agent explains what it means for you and
-what it recommends, and changes nothing until you approve. Acknowledging a warning
-never approves an update. **Check again** refreshes the target.
+what it recommends, and changes nothing until you approve. Acknowledging a
+warning never approves an update. **Check again** refreshes the target.
 
 ## Release and dependency checks
 
@@ -203,6 +206,9 @@ example, when a self-update landed and its rebuild failed. Neither a restart nor
 The version stamp lists upstream and Blacksand changes and omitted features.
 Optional CLI diagnostics remain available while a build waits:
 
+- `blacksand t3 status` names the held release, why it's held and the one chosen
+  meanwhile. Run from another clone or a worktree, it also names the version your
+  installed clone recorded.
 - `blacksand t3 drift` opens the [build report](upstream-rules.md#the-build-report).
   `blacksand t3 review` gathers the report and every upstream commit since your build
   for an agent to read. For each feature the build left out, ask whether to re-hook it,

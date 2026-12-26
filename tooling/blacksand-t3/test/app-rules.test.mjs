@@ -51,6 +51,8 @@ test("optional features fail open: functional features plus restored visual bran
   ]);
   assert.equal(index.get("web/preview-pdf-viewer"), "pdf-preview");
   assert.equal(index.get("desktop/stage-pin-patched"), "stage-pins");
+  assert.equal(index.get("desktop/context-menu-image-session"), undefined, "without it, Copy Image could fetch from this machine with the app's own session");
+  assert.equal(index.get("shared/inline-math-types"), "inline-math-types");
   assert.equal(index.get("build/linux-glibc-local"), "linux-local-glibc");
   assert.equal(index.get("web/blacksand-css"), "styles");
   assert.equal(index.get("web/blacksand-sidebar-name"), "wordmark");
@@ -148,6 +150,13 @@ test("drift handoff worktrees start from freshly fetched origin/main and run tha
   assert.doesNotMatch(skill, /^\s+blacksand t3 /m, "skill commands use the worktree's bin/t3");
   assert.match(skill, /9\. \*\*Contribute it.*CONTRIBUTE\.md.*only after they say yes/i);
   assert.match(skill, /git merge-base --is-ancestor <host\.policyHead> HEAD/, "a stale base is still caught when the fetch falls back offline");
+});
+
+test("a hold names the build a restart installs, and claims none is ready unless the app has one", () => {
+  const popover = file("BlacksandDriftPopover.tsx");
+  assert.match(popover, /`Restart to install \$\{releaseLabel\(readyVersion\)\}\.`/);
+  const wired = byId.get("web/blacksand-sidebar-update-drift").edits.map(({ replace }) => replace ?? "").join("\n");
+  assert.match(wired, /readyVersion=\{action === "install" \? \(state\?\.downloadedVersion \?\? null\) : null\}/, "the staged build, never the fallback an older check chose");
 });
 
 test("only explicit acknowledgment reduces the current hold, across polls and restarts", () => {

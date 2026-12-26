@@ -40,9 +40,11 @@ export function explainDependencies(stops, { inApp = () => false, compared = fal
 
 export function explainHosts(hosts) {
   if (!hosts?.length) return null;
-  const host = String(hosts[0].host ?? "");
-  const name = host.length <= 100 && HOST.test(host) ? host : "an address";
-  return checked(`The new release mentions ${name}, which isn't on the reviewed list of addresses.` + more(hosts.length - 1, "address is new too", "addresses are new too"));
+  const all = [...new Set(hosts.map(({ host }) => String(host ?? "")))];
+  const names = all.filter((host) => host.length <= 60 && HOST.test(host)).slice(0, 3);
+  const listed = names.join(", ").replace(/, ([^,]+)$/, " and $1");
+  const which = !names.length ? "" : names.length < all.length ? `, including ${listed}` : `: ${listed}`;
+  return checked(`${all.length} new ${all.length === 1 ? "address needs" : "addresses need"} review${which}.`);
 }
 
 /** `gate`: a failed dependencyAgeGate result. */

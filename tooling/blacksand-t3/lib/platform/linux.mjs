@@ -166,8 +166,10 @@ export default {
   shareWithAccounts: null,
   requestsDir: null,
 
+  /** Whether the desktop took the notification. */
   notify(title, message) {
-    if (commandExists("notify-send")) childProcess.spawnSync("notify-send", ["--app-name=T3 Code (blacksand)", title, message], { stdio: "ignore" });
+    if (!commandExists("notify-send")) return false;
+    return childProcess.spawnSync("notify-send", ["--app-name=T3 Code (blacksand)", title, message], { stdio: "ignore" }).status === 0;
   },
 
   statusLines: () => [],

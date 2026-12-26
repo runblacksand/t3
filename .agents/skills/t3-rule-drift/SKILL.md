@@ -32,7 +32,7 @@ Follow this workflow when asked to evaluate a `blacksand-t3` drift ID (`dr_<26-b
 2. **Tell the user what it means, first.** After L1, and L2 where a rule broke, answer in plain language before changing anything:
    - what is holding the update, in one or two sentences;
    - where the package, host or code is used: in the app, only while building it, or neither. For a package, follow the lockfile's importers; for a host, its callers;
-   - whether the version running now already has the problem (`status` lists the installed build's findings);
+   - whether the version running now already has the problem. In a worktree, `status` names the installed release (`last installed:`) but not its findings, so check that release's source, or say you couldn't;
    - what you recommend, and what waiting costs.
 
    Say what you checked and what you couldn't. For a security hold, stop here with the proposal and wait for approval.

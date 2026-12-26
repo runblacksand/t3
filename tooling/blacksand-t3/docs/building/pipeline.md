@@ -12,19 +12,23 @@ stops and the installed build stays.
 1. **Strip rules.** The rules write only inside the checkout, and a symlink in the
    checkout never redirects a rule's write ([upstream rules](../updates/upstream-rules.md)).
 2. **Host scan.** After the rules run, the build checks every host that the app source
-   it's about to build writes in a URL against `tooling/blacksand-t3/lib/known-hosts.txt`.
-   Code a rule removes isn't checked; code upstream moves is. Before the scan, unfamiliar
-   hosts in comment-only lines and in stories, testkits and benchmarks are rewritten to a
-   dead `.invalid` name, and the log lists them. The scan itself makes no exception for those
-   files, so what it accepts is what gets built. It reads
-   hosts the way a URL parser does, in lowercase and punycode, without userinfo or a
-   trailing dot. IP literals count as hosts. The scan skips names under the reserved
-   `.invalid`, `.test`, `.localhost` and `.example` TLDs, and it skips loopback
-   addresses. It doesn't skip `example.com`, `example.net` and `example.org`, because
-   they resolve, so each use of them is listed. An unlisted host aborts the update. It
-   may be a new phone-home that no rule targets and the smoke test never triggers.
-   Look at what talks to the host, then add a rule or list the host with a note.
-   Listing a host means someone looked at it, not that it's allowed.
+   it's about to build writes in a URL against
+   `tooling/blacksand-t3/lib/known-hosts.txt`. Code a rule removes isn't checked; code
+   upstream moves is. Before the scan, unfamiliar hosts in comment-only lines and in
+   stories, testkits and benchmarks are rewritten to a dead `.invalid` name. An
+   unfamiliar sample address that is only shown, mid-sentence or as an input's
+   placeholder (`such as http://proxy.example.com`), moves to the reserved `.example`
+   TLD (`http://proxy.example/`). One that starts any other string stays, since code
+   could use it. The log lists both. The scan itself makes no exception for any of them,
+   so what it accepts is what gets built. It reads hosts the way a URL parser does, in
+   lowercase and punycode, without userinfo or a trailing dot. IP literals count as
+   hosts. The scan skips names under the reserved `.invalid`, `.test`, `.localhost` and
+   `.example` TLDs, and it skips loopback addresses. It doesn't skip `example.com`,
+   `example.net` and `example.org`, because they resolve: one left after the rewrite
+   must be listed. An unlisted host aborts the update. It may be a new phone-home that
+   no rule targets and the smoke test never triggers. Look at what talks to the host,
+   then add a rule or list the host with a note. Listing a host means someone looked at
+   it, not that it's allowed.
 3. **Dependency installs.** The build resolves and checks dependencies before it
    installs anything ([dependencies](dependencies.md)).
 4. **Typecheck.** The build typechecks every package the rules edit, so the injected

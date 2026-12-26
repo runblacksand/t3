@@ -71,6 +71,9 @@ export function useDriftAcknowledgment(evaluation: BlacksandEvaluationState | nu
   };
 }
 
+/** Failures that stop a release before its remaining checks. */
+const STOPS_LATER_CHECKS: ReadonlySet<string> = new Set(["unfamiliar_host", "strict_rule_drift", "typecheck_drift", "pnpm_pin_drift"]);
+
 function describeEvaluation(evaluation: BlacksandEvaluationState) {
   if (evaluation.needs === "owner") {
     return `The updater stopped (${evaluation.reasonClass.replace(/_/g, " ")}). Run \`blacksand t3 status\` for recovery steps.`;
@@ -96,7 +99,7 @@ export function BlacksandDriftPopover({
   currentVersion,
   review,
   isChecking,
-  hasFallbackReady = false,
+  readyVersion = null,
   onCheckAgain,
   onClose,
 }: {
@@ -104,7 +107,8 @@ export function BlacksandDriftPopover({
   readonly currentVersion: string | undefined;
   readonly review: ReturnType<typeof useDriftAcknowledgment>;
   readonly isChecking: boolean;
-  readonly hasFallbackReady?: boolean;
+  /** The build a restart installs now, if one is staged. */
+  readonly readyVersion?: string | null;
   readonly onCheckAgain: () => void;
   readonly onClose: () => void;
 }) {
@@ -199,6 +203,11 @@ export function BlacksandDriftPopover({
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-foreground">{review.title}</div>
           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{describeEvaluation(evaluation)}</p>
+          {STOPS_LATER_CHECKS.has(evaluation.reasonClass) ? (
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+              Later checks haven't run yet. They may find other issues.
+            </p>
+          ) : null}
           {waitsForProject ? (
             <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
               Nothing for you to do. It installs by itself once the project has a fix.
@@ -214,9 +223,14 @@ export function BlacksandDriftPopover({
         </div>
       ) : null}
 
-      {hasFallbackReady ? (
-        <div className="rounded-md bg-success/12 px-2 py-1 text-[11px] text-success-foreground">
-          An earlier verified release is ready to install on restart.
+      {readyVersion ? (
+        <div className="rounded-md bg-success/12 px-2 py-1 text-[11px] text-success-foreground" title={readyVersion}>
+          {readyVersion === currentVersion
+            ? `Restart to install the new build of ${releaseLabel(readyVersion)}.`
+            : `Restart to install ${releaseLabel(readyVersion)}.`}
+          {evaluation.toVersion && evaluation.toVersion !== readyVersion && evaluation.reasonClass !== "installed_risk"
+            ? ` ${releaseLabel(evaluation.toVersion)} stays on hold.`
+            : null}
         </div>
       ) : null}
 

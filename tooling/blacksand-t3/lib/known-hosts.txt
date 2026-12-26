@@ -41,6 +41,7 @@ coss.com
 cursor.com
 dev.azure.com
 developers.openai.com
+docs.cloud.google.com # a help link the app opens only on a click: quota for managed Antigravity accounts
 docs.github.com
 docs.openclaw.ai
 docs.x.ai
