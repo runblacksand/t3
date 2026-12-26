@@ -1476,6 +1476,18 @@ export const makeRules = ({ updater, build }) => [
       },
     ],
   },
+  // Ahead of upstream: upstream gives its Cursor SDK worker no way to trust the OS's roots.
+  {
+    id: "provider/cursor-worker-system-ca",
+    why: "Grok Build and Cursor agents run in a worker process that must trust the OS's root certificates, as the server does",
+    file: "apps/server/src/provider/ProviderOrchestrationAdapterInfrastructure.ts",
+    edits: [
+      {
+        find: '    args: [...(isExecutable ? [] : [entry]), "__cursor-sdk-worker"],\n',
+        replace: '    args: [...(isExecutable ? [] : ["--use-system-ca", entry]), "__cursor-sdk-worker"],\n',
+      },
+    ],
+  },
   {
     id: "desktop/context-menu-image-session",
     why: "Copy Image fetches a subframe's image through the session that showed it",

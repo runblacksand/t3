@@ -82,8 +82,9 @@ These steps work on Apple silicon or Intel. Run them from your admin account.
 8. **HTTPS-inspecting security software works, and can read the app's traffic.**
    The app's server adds the root certificates macOS trusts to Node's bundled ones,
    so a VPN or security tool that decrypts and re-signs HTTPS doesn't break its npm
-   checks or usage limits. A distrust setting in macOS doesn't revoke a root Node
-   bundles ([Node's docs](https://nodejs.org/download/release/v26.12.1/docs/api/cli.html#--use-system-ca)).
+   checks, usage limits or Grok Build, which runs in a worker of the server's. A
+   distrust setting in macOS doesn't revoke a root Node bundles
+   ([Node's docs](https://nodejs.org/download/release/v26.12.1/docs/api/cli.html#--use-system-ca)).
    The provider CLIs keep their own trust, so whether each one works under it is up
    to that CLI. The tool can read the traffic it re-signs
    ([threat model](../security/threat-model.md#non-goals)).

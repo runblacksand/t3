@@ -76,6 +76,12 @@ export const features = [
     rules: ["provider/claude-usage-limits-probe"],
   },
   {
+    name: "cursor-worker-system-ca",
+    label: "Grok Build behind HTTPS inspection",
+    description: "Grok Build and Cursor agents trust the certificates this machine trusts; without it, they can't connect where a VPN or security tool inspects HTTPS",
+    rules: ["provider/cursor-worker-system-ca"],
+  },
+  {
     name: "provider-update-advisories",
     label: "Local 4h-gated provider CLI update advisories",
     description: "Reads local provider-versions.json produced by blacksand-t3 under a 4h release-age gate so provider updates surface with zero boot egress",
