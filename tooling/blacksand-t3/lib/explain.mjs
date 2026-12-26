@@ -3,7 +3,7 @@
 // package or upstream wrote can reach it.
 
 const PACKAGE = /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@(\d[0-9A-Za-z.+-]*)$/;
-const HOST = /^[a-z0-9](?:[a-z0-9.:-]*[a-z0-9])?$/;
+export const HOST = /^[a-z0-9](?:[a-z0-9.:-]*[a-z0-9])?$/;
 /** What the app accepts as a detail: printable ASCII, short (lib/files/BlacksandUpdater.ts has the same). */
 export const DETAIL = /^[\x20-\x7e]{1,400}$/;
 
@@ -44,7 +44,7 @@ export function explainHosts(hosts) {
   const names = all.filter((host) => host.length <= 60 && HOST.test(host)).slice(0, 3);
   const listed = names.join(", ").replace(/, ([^,]+)$/, " and $1");
   const which = !names.length ? "" : names.length < all.length ? `, including ${listed}` : `: ${listed}`;
-  return checked(`${all.length} new ${all.length === 1 ? "address needs" : "addresses need"} review${which}.`);
+  return checked(`${all.length} ${all.length === 1 ? "address needs" : "addresses need"} review${which}.`);
 }
 
 /** `gate`: a failed dependencyAgeGate result. */

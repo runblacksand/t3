@@ -1,5 +1,6 @@
 import { explainGate, explainHosts } from "../lib/explain.mjs";
 import { banners } from "../lib/notices.mjs";
+import { comparableHosts, rememberHosts, repeatOf } from "../lib/repeats.mjs";
 import { test } from "node:test";
 import { soakedTags } from "../lib/upstream.mjs";
 import { expectedBuild, isExpectedBuild, pollOffer, staleRulesProblem, unexpectedBuildMessage } from "../lib/expect.mjs";
@@ -71,7 +72,7 @@ function fixture(overrides = {}) {
   const events = [], calls = [], writes = [], capsules = [];
   const noop = () => {};
   const ctx = vm.createContext({
-    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), installedInventory: noop, explainHosts, explainGate, banners,
+    monitorInstalled: noop, checkRelease: noop, checkStaged: noop, stagedProblem: noop, validateInventory: noop, requireSafe: noop, alreadyInstalled: () => new Set(), installedInventory: noop, comparableHosts, explainHosts, explainGate, banners,
     planRepairs: () => ({ repairs: [], expected: new Map() }), onlineFeed: () => ({}),
     performance, verification, typecheckGates, buildGates, networkFailure, buildDriftCapsule, sanitizeGuest, checkFloors, needsFloorRaise, USE_BUILDER: false,
     floorLine, channelEntry, pinReleaseOf, upgradedEntry, upgradeProblem, isReleaseTag,
@@ -591,6 +592,7 @@ test("one week away gives one review of the newest six-hour nightly, and the new
     readNeedsState: () => state, writeNeedsState: (value) => { state = value; }, clearNeedsState: () => { state = null; },
     buildDriftCapsule: ({ toSha }) => ({ host: { driftId: "dr_" + toSha[0] } }), saveDriftCapsule: noop,
   });
+  Object.assign(ctx, { rememberHosts, repeatOf });
   vm.runInContext(section("function markNotified(", "/** Publishes read-only host-status.json"), ctx);
   const passUntold = (_build, _current, opts, { untoldHold }) => {
     if (!opts.json) { alerts.push(["ready", untoldHold?.ref ?? null]); if (untoldHold) ctx.markNotified(untoldHold); }
@@ -610,6 +612,25 @@ test("one week away gives one review of the newest six-hour nightly, and the new
   ctx.platform.isRunning = () => true;
   assert.deepEqual(await run({ force: false }), [banners.held({ version: seventh.ref, needs: "fix", ready: ctx.versionOf(sixth.ref, sixth.sha) })[1]]);
   assert.deepEqual(await run({ force: false }), []);
+  // The next nightly with the same addresses still alerts, and says they're the same. Another hold in between doesn't lose that.
+  state = null;
+  const evidence = (n, driftId, hosts) => ctx.recordCapsuleAndNeeds({ channel: "nightly", needs: "maintainer", reasonClass: "unfamiliar_host", existingDriftId: driftId, toVersion: `0.1.18-nightly.20261225.${n}`, hosts, detail: hosts && "2 addresses need review." });
+  const two = ["docs.new.dev", "proxy.new.dev"];
+  evidence(6774, "dr_1", two);
+  ctx.markNotified({ driftId: "dr_1", reasonClass: "unfamiliar_host" });
+  evidence(6780, "dr_2", null);
+  const repeat = evidence(6787, "dr_3", two);
+  assert.deepEqual([repeat.shouldNotify, repeat.detail, state.detail], [true, "2 addresses need review. They held Nightly 6774 too.", repeat.detail]);
+  // The fallback fails for the same address: its own record in between leaves the banner and the popover saying the same.
+  state = null;
+  const check = ctx.runCheck, versionOf = ctx.versionOf, shared = [{ host: "proxy.new.dev" }];
+  ctx.versionOf = (ref) => ref.slice(1);
+  ctx.runCheck = (tag) => tag === seventh.ref ? { ok: false, needs: "maintainer", reasonClass: "unfamiliar_host", unfamiliarHosts: shared, message: "x" } : { ok: true };
+  ctx.buildStageVerifyAndActivate = () => { throw Object.assign(new Error("x"), { needs: "maintainer", reasonClass: "unfamiliar_host", hosts: shared }); };
+  const [told] = await run();
+  assert.equal(state.detail, "1 address needs review: proxy.new.dev. It held Nightly 6216 too.");
+  assert.ok(told.includes(state.detail), told);
+  Object.assign(ctx, { versionOf, runCheck: check, buildStageVerifyAndActivate: passUntold });
   // A notifier that sent nothing leaves the hold news, and so does another hold's banner.
   state = null;
   ctx.platform.notify = () => false;

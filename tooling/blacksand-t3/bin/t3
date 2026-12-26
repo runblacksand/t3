@@ -82,6 +82,7 @@ import { channelEntry, compareRefs, emptyPin, isReleaseTag, pinReleaseOf, readPi
 import { PROVIDER_MIN_AGE_HOURS, PROVIDER_VERSIONS_FILE, refreshProviderVersions, writeProviderVersions } from "../lib/providers.mjs";
 import { builderHomeProblem, builderReachable, runAsBuilder, testAsBuilder, withCandidate } from "../lib/builder.mjs";
 import { banners, holdLine } from "../lib/notices.mjs";
+import { comparableHosts, rememberHosts, repeatOf } from "../lib/repeats.mjs";
 import { prepareFix, unpack } from "../lib/prepare.mjs";
 import { channelPolicy, checkFloors, floorLine, needsFloorRaise, unpinnedProblem } from "../lib/channels.mjs";
 import { emptyDrift, renderDriftReport, upstreamSource } from "../lib/drift.mjs";
@@ -567,8 +568,11 @@ function recordCapsuleAndNeeds({
   summary = "",
   existingDriftId = null,
   detail = null,
+  hosts = null,
 }) {
   const prevNeeds = readNeedsState();
+  const hostHistory = rememberHosts({ version: toVersion, hosts }, prevNeeds?.hostHistory);
+  if (detail) detail += repeatOf({ version: toVersion, hosts }, hostHistory);
   let driftId = existingDriftId ?? null;
   if (toSha && /^[0-9a-f]{40}$/.test(toSha) && (needs === "fix" || needs === "maintainer")) {
     const capsule = buildDriftCapsule({
@@ -616,11 +620,12 @@ function recordCapsuleAndNeeds({
     fallbackVersion,
     notBefore,
     detail,
+    hostHistory,
     notifiedDriftId: prevNeeds?.notifiedDriftId ?? null,
     notifiedReasonClass: prevNeeds?.notifiedReasonClass ?? null,
     updatedAt: new Date().toISOString(),
   });
-  return { driftId, shouldNotify: !alreadyNotified };
+  return { driftId, shouldNotify: !alreadyNotified, detail };
 }
 
 /** Publishes read-only host-status.json for SSH host capability reporting (t3b-host -> desktop client). */
@@ -735,6 +740,7 @@ async function verdictFor(ref, sha, current, { digest, mayCheck, force, channel,
     ruleIds: result.ruleIds ?? [],
     driftId,
     detail: result.needs === "maintainer" ? explainHosts(result.unfamiliarHosts) : null,
+    hosts: result.needs === "maintainer" ? comparableHosts(result.unfamiliarHosts) : null,
     skipped: result.skipped ?? [],
   };
   recordVerdict(sha, digest, verdict);
@@ -959,8 +965,8 @@ async function chooseTarget(opts, current, {
       checkRelease(sha);
       const verdict = await verdictFor(ref, sha, current, { digest, mayCheck, force: opts.force, channel, verifiedHead });
       if (verdict && !verdict.ok) {
-        const { needs, reasonClass, ruleIds, driftId, detail } = verdict;
-        held.push({ ref, sha, needs, reasonClass, ruleIds, driftId, detail, message: verdict.message ?? "the strict rules don't apply" });
+        const { needs, reasonClass, ruleIds, driftId, detail, hosts = null } = verdict;
+        held.push({ ref, sha, needs, reasonClass, ruleIds, driftId, detail, hosts, message: verdict.message ?? "the strict rules don't apply" });
         log(`passing over ${ref}: ${held.at(-1).message.split("\n")[0]}`);
         continue;
       }
@@ -1587,6 +1593,7 @@ async function update(opts) {
   const newestHeld = held[0] ?? null;
   let newestHeldDriftId = newestHeld?.driftId ?? null;
   let newestHeldIsNews = false;
+  let newestHeldDetail = null;
   const recordNewestHeld = (fallbackVersion) => recordCapsuleAndNeeds({
     channel,
     needs: newestHeld.needs ?? "fix",
@@ -1603,10 +1610,11 @@ async function update(opts) {
     existingDriftId: newestHeld.driftId ?? null,
     summary: newestHeld.message ?? "",
     detail: newestHeld.detail ?? null,
+    hosts: newestHeld.hosts ?? null,
   });
   // The hold, while it's worth a banner and nobody has been told.
   const untoldHold = () => (newestHeld && newestHeldIsNews && !opts.json && !["wait", "retry"].includes(newestHeld.needs)
-    ? { ref: newestHeld.ref, needs: newestHeld.needs ?? "fix", reasonClass: newestHeld.reasonClass ?? "strict_rule_drift", driftId: newestHeldDriftId, detail: newestHeld.detail }
+    ? { ref: newestHeld.ref, needs: newestHeld.needs ?? "fix", reasonClass: newestHeld.reasonClass ?? "strict_rule_drift", driftId: newestHeldDriftId, detail: newestHeldDetail }
     : null);
   const tellHold = (meanwhile = {}) => {
     const hold = untoldHold();
@@ -1627,7 +1635,7 @@ async function update(opts) {
     tellHold();
   };
   if (newestHeld) {
-    ({ driftId: newestHeldDriftId, shouldNotify: newestHeldIsNews } = recordNewestHeld(sha !== current.sha ? build.version : null));
+    ({ driftId: newestHeldDriftId, shouldNotify: newestHeldIsNews, detail: newestHeldDetail = null } = recordNewestHeld(sha !== current.sha ? build.version : null));
     if (sha === current.sha) showNewestHeld();
   } else {
     clearNeedsState();
@@ -1711,6 +1719,7 @@ async function update(opts) {
     let driftId = null;
     if (needs === "fix" || needs === "maintainer") {
       const detail = error.detail ?? (needs === "maintainer" ? explainHosts(error.hosts) : null);
+      const hosts = needs === "maintainer" ? comparableHosts(error.hosts) : null;
       const recorded = recordCapsuleAndNeeds({
         channel,
         needs,
@@ -1730,22 +1739,23 @@ async function update(opts) {
         diagnostics: error.diagnostics ?? [],
         summary: error.message,
         detail,
+        hosts,
       });
       driftId = recorded.driftId;
       // This was the fallback for a newer release: that one's hold stays the one on show.
-      if (newestHeld) recordNewestHeld(floorVersion);
+      if (newestHeld) ({ detail: newestHeldDetail = null } = recordNewestHeld(floorVersion));
       // A later gate can fail after the online poll approved the source.
       // Withdraw that offer immediately, including from offline startup.
       if (current.sha && !opts.ref && auth.entry?.mode === "floating") {
         saveSelection({
           channel, rulesDigest: digest, policyDigest: pDigest, currentSha: current.sha,
           ref: current.ref, sha: current.sha,
-          held: [...held, { ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline, detail }],
+          held: [...held, { ref, sha, needs, reasonClass, driftId, ruleIds: error.ruleIds ?? [], message: headline, detail, hosts }],
         });
       }
       // Local packaging failures belong in last-failure.json, not the release verdict cache.
       if (!dynamic && reasonClass !== "packaging_failure") {
-        recordVerdict(sha, digest, { ok: false, message: headline, needs, reasonClass, ruleIds: error.ruleIds ?? [], driftId, detail, skipped: [] });
+        recordVerdict(sha, digest, { ok: false, message: headline, needs, reasonClass, ruleIds: error.ruleIds ?? [], driftId, detail, hosts, skipped: [] });
       }
       if (canFloorFallback) {
         log(`newest ${channel} release failed during build (${reasonClass}); falling back to signed floor ${auth.entry.floor.ref} for initial install`);
@@ -1767,7 +1777,7 @@ async function update(opts) {
             floorLock = await readUpstreamLockfile(floorSha, { verifiedHead: auth.head });
           } catch {}
           // Its banner says what's on hold: the newest release, or this one when it was the newest.
-          const hold = newestHeld ? untoldHold() : !opts.json && recorded.shouldNotify ? { ref, needs, reasonClass, driftId } : null;
+          const hold = newestHeld ? untoldHold() : !opts.json && recorded.shouldNotify ? { ref, needs, reasonClass, driftId, detail: recorded.detail } : null;
           await buildStageVerifyAndActivate(floorBuild, current, opts, { lockText: floorLock, verifiedHead: auth.head, untoldHold: hold });
           const shown = newestHeld
             ? { needs: newestHeld.needs ?? "fix", driftId: newestHeldDriftId, version: newestHeld.ref.replace(/^v/, ""), why: "held" }
@@ -1784,7 +1794,7 @@ async function update(opts) {
         publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
         emitOsc7501({ segment: driftId ?? channel, state: needs === "fix" ? "needs_fix" : "held", needs, title: `${build.version} ${reasonClass}` });
         if (!opts.json && recorded.shouldNotify) {
-          if (platform.notify(...banners.held({ version: build.version, current: current.version, needs, detail }))) markNotified({ driftId, reasonClass });
+          if (platform.notify(...banners.held({ version: build.version, current: current.version, needs, detail: recorded.detail }))) markNotified({ driftId, reasonClass });
         }
       }
     } else {
@@ -2004,6 +2014,7 @@ async function cmdPoll(opts) {
         existingDriftId: first.driftId ?? null,
         summary: first.message ?? "",
         detail: first.detail ?? null,
+        hosts: first.hosts ?? null,
       });
     } else if (configured && release && chosen && !chosen.held.length) {
       const prevNeeds = readNeedsState();

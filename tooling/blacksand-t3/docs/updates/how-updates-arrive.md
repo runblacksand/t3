@@ -35,6 +35,11 @@ hold the button is **Investigate**: the agent explains what it means for you and
 what it recommends, and changes nothing until you approve. Acknowledging a
 warning never approves an update. **Check again** refreshes the target.
 
+A new nightly held for exactly the addresses that held an earlier one still
+notifies you, and says so: "They held Nightly 6774 too." The names are compared,
+not how the code uses them, which can change from one nightly to the next. The
+updater forgets them once nothing is held.
+
 ## Release and dependency checks
 
 The nightly tag and package waiting periods run concurrently. The updater
