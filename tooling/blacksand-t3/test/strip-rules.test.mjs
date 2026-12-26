@@ -364,6 +364,23 @@ test("telemetry is locked off where every sender asks, with no ingest host left"
   for (const id of ["shared/telemetry-tier-off", "server/analytics-defaults"]) assert.equal(index.get(id), undefined, id + " stays strict");
 });
 
+test("the Cursor SDK worker trusts the OS's roots like the server, and a moved launch leaves out only that", () => {
+  const id = "provider/cursor-worker-system-ca";
+  const source = `  return {
+    command,
+    args: [...(isExecutable ? [] : [entry]), "__cursor-sdk-worker"],
+  };
+`;
+  const out = applies(id, source);
+  const args = (isExecutable) => new Function("isExecutable", "entry", "command", out)(isExecutable, "bin.mjs", "app").args;
+  // Node reads the flag only before the script; a standalone binary would take it as a command.
+  assert.deepEqual(args(false), ["--use-system-ca", "bin.mjs", "__cursor-sdk-worker"]);
+  assert.deepEqual(args(true), ["__cursor-sdk-worker"]);
+  drifts(id, source.replace("[entry]", "[entry, flag]"));
+  drifts(id, source + source);
+  assert.equal(index.get(id), "cursor-worker-system-ca", "never holds an update");
+});
+
 test("the handoff adapter requires the reviewed migration, exact pin and reviewed source", () => {
   const deps = fix => makeRules({ updater: {}, build: { repairs: [fix] } }).filter(rule => rule.id.startsWith("deps/server-tar-"));
   const fix = { selector: "tar@7.5.22", version: "8.1.9", parents: {}, serverTar: true };

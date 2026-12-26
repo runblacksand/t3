@@ -187,17 +187,17 @@ These are out of scope by design. Nothing in the code tries to cover them.
   policy ([Node 26.12.1's `--use-system-ca`](https://nodejs.org/download/release/v26.12.1/docs/api/cli.html#--use-system-ca)).
   Trusting a new root on macOS takes an admin password for every account, or your own
   password in a system dialog for your account alone. On Linux it takes root.
-  The app's `t3` command-line launchers and the device tools' native-file download
-  trust the same roots. On an SSH device host that download runs on the host's own
-  Node, which needs 22.15 or newer (23.8 or newer on Node 23) for the flag. A server
-  started through WSL doesn't get the flag. The provider CLIs keep their own trust,
-  and so does the updater, which runs on your own Node and checks signatures rather
-  than relying on TLS. The app's main process keeps Node's bundled roots. Its only
-  identified external HTTPS request through Node's network stack is the check of your
-  own Tailscale Serve address, which shows the address as unreachable if something
-  intercepts it. Preview pages and media go through Chromium's networking, which has
-  its own trust and isn't changed here. This replaces the earlier rule that machines
-  run no HTTPS-inspecting software.
+  The app's `t3` command-line launchers, the worker that runs Grok Build and Cursor
+  agents, and the device tools' native-file download trust the same roots. On an SSH
+  device host that download runs on the host's own Node, which needs 22.15 or newer
+  (23.8 or newer on Node 23) for the flag. A server started through WSL doesn't get
+  the flag. The provider CLIs keep their own trust, and so does the updater, which
+  runs on your own Node and checks signatures rather than relying on TLS. The app's
+  main process keeps Node's bundled roots. Its only identified external HTTPS request
+  through Node's network stack is the check of your own Tailscale Serve address, which
+  shows the address as unreachable if something intercepts it. Preview pages and media
+  go through Chromium's networking, which has its own trust and isn't changed here.
+  This replaces the earlier rule that machines run no HTTPS-inspecting software.
 
 ## Residual risks
 
