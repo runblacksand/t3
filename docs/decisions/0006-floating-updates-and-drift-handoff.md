@@ -97,6 +97,12 @@ handoff. The owner approved these changes:
 Unfamiliar hosts in comment-only lines, stories, testkits and benchmarks are rewritten to dead
 `.invalid` names before the scan, instead of by one rule for each URL.
 
+- **Sample addresses don't need a review (2026-12-25).** Unfamiliar names under `example.com`,
+  `example.net` and `example.org` that are only shown, mid-sentence or as an input's placeholder,
+  move to the reserved `.example` TLD before the scan, so what ships can't resolve. Nightlies 6733,
+  6761, 6774 and 6787 were each held at least partly for one. A sample address code could use still
+  holds the release: code can join any name into a real one. The owner approved this.
+
 ## Consequences
 
 - Upstream releases on `floating` channels install automatically across desktop and SSH host machines with zero version-bump commits to `main`.

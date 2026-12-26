@@ -654,8 +654,9 @@ export default {
 
   requestsDir: UPDATE_REQUESTS,
 
+  /** Whether macOS took the notification. It may still not show it (Focus, or a sender you haven't allowed). */
   notify(title, message) {
-    if (process.env.BLACKSAND_T3_HEADLESS) return;
+    if (process.env.BLACKSAND_T3_HEADLESS) return false;
     let first = true;
     try {
       const notifier = path.join(SHARED_STATE, "notifier", path.basename(APP));
@@ -669,7 +670,8 @@ export default {
       first = true;
     }
     // macOS asks you to allow a new sender, and drops what it sent before you do.
-    if (first) childProcess.spawnSync("osascript", ["-e", `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`]);
+    if (!first) return true;
+    return childProcess.spawnSync("osascript", ["-e", `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`]).status === 0;
   },
 
   statusLines() {

@@ -149,7 +149,7 @@ function cli(extra = {}) {
 const fetchBody = section("async function fetchUpstream({ verifiedHead = null } = {})", "/** Reads `pnpm-lock.yaml`");
 const targetBody = section("function target(", "/** Downloads the pricing");
 const authBody = section("function authorizePolicy({ channel, ref = null, requireClean = true })", "/** Single eligibility predicate");
-const updateBody = section("async function buildStageVerifyAndActivate(build, current, opts, { lockText = null, verifiedHead = null } = {})", "/**\n * Single owner command");
+const updateBody = section("async function buildStageVerifyAndActivate(", "/**\n * Single owner command");
 const choose = async (context, current = {}) => vm.runInContext(`${targetBody}\ntarget({}, ${JSON.stringify(current)}, "nightly", readPin()).newest`, context);
 
 after(() => {

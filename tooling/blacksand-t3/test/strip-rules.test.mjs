@@ -189,6 +189,61 @@ test("unfamiliar hosts in comments and unshipped files are made dead, and the ho
   assert.equal(read("apps/web/src/live.ts"), '*/ fetch("https://live.dev.invalid/a");\n');
 });
 
+test("sample addresses in shown text go to a reserved name, and any that code could use still stop", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-sample-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dirs = ["apps/desktop", "apps/server/src", "apps/web", "packages"];
+  for (const dir of dirs) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const known = new Set(["example.com", "api.example.com"]);
+  const file = path.join(root, "apps/server/src/a.ts");
+  const run = (text) => {
+    fs.writeFileSync(file, text);
+    defuseHosts(root, dirs, (host) => !isReservedHost(host) && !known.has(host));
+    let held = [];
+    try {
+      checkSourceHosts(root, known);
+    } catch (error) {
+      held = error.hosts.map(({ host }) => host);
+    }
+    return { out: fs.readFileSync(file, "utf8"), held };
+  };
+
+  for (const [text, out] of [
+    // Nightly 6787's proxy hint and Bitbucket's placeholder.
+    ["`such as http://proxy.example.com:8080, and percent-encode`", "`such as http://proxy.example:8080/, and percent-encode`"],
+    ['{ placeholder: "https://bitbucket.example.com" }', '{ placeholder: "https://bitbucket.example/" }'],
+    ['<Input placeholder="https://example.net" />', '<Input placeholder="https://site.example/" />'],
+    ['"Use wss://user:pw@Git.Example.ORG:1/x, or https://git.example.com?q"', '"Use wss://user:pw@Git.example:1/x, or https://git.example?q"'],
+  ]) {
+    assert.deepEqual(run(text), { out, held: [] }, text);
+    assert.equal(run(out).out, out, "a second pass changes nothing");
+  }
+  // Text after the name can't become the host.
+  assert.equal(new URL(/https:[^"]+/.exec(run('"see https://git.example.com,tag@collector.dev/x"').out)[0]).hostname, "git.example");
+
+  // A URL code could use stays for the review, however it's joined up.
+  for (const text of [
+    '"https://git.example.com"',
+    'fetch("https://git.example.com/x")',
+    '"https://git.example.com,tag@collector.dev/x"',
+    '"https://git.example.com\\x40collector.dev/x"',
+    '"https://git.example.com"\n  + ".collector.dev/"',
+    'new URL("https://git.example.com").origin + ".collector.dev/"',
+    '"https://git.example.com".replace(/\\/+$/, "") + ".collector.dev/"',
+    "`see https://${id}.git.example.com/x`",
+    "`see https://git.example.com:${port}/x`",
+  ]) assert.deepEqual(run(text), { out: text, held: ["git.example.com"] }, text);
+  for (const [text, host] of [
+    ['"see https://git.example.com.collector.dev/"', "git.example.com.collector.dev"],
+    ['"see https://git.example.com@collector.dev/"', "collector.dev"],
+    ['"see https://notexample.com/"', "notexample.com"],
+    ['"see https://example.community/"', "example.community"],
+  ]) assert.deepEqual(run(text), { out: text, held: [host] }, text);
+
+  // A listed sample host was reviewed as it is, so it stays.
+  assert.equal(run('"https://api.example.com/"').out, '"https://api.example.com/"');
+});
+
 test("stock release downloads and paginated lookups use only the disabled base URL", () => {
   const id = "shared/no-stock-releases";
   const source =
@@ -342,16 +397,10 @@ test("the favicon rule removes only the reviewed Google request", () => {
   drifts(id, request.replace("t2.", "t3."));
 });
 
-test("the mobile app's store lookup and Bitbucket's example address name no live host", () => {
+test("the mobile app's store lookup names no live host", () => {
   const lookup = "    `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(device.bundleId)}`,\n";
   assert.match(applies("client/no-app-store-lookup", lookup), /`https:\/\/app-store-lookup\.invalid\/lookup\?bundleId=/);
   drifts("client/no-app-store-lookup", lookup.replace("itunes.", "store."));
-  const rule = byId.get("source-control/bitbucket-placeholder");
-  const file = "packages/source-control-bitbucket-data-center/src/shared/definition.ts";
-  const run = (text) => apply(rule.id, text, { ...rule, file }).out;
-  assert.equal(run('{ placeholder: "https://bitbucket.example.com" }'), '{ placeholder: "https://bitbucket.example" }');
-  const call = 'fetch("https://bitbucket.example.com/x")';
-  assert.equal(run(call), call, "anything else is left for the host scan");
 });
 
 test("telemetry is locked off where every sender asks, with no ingest host left", () => {

@@ -81,7 +81,7 @@ import { emitOsc7501 } from "../lib/osc7501.mjs";
 import { channelEntry, compareRefs, emptyPin, isReleaseTag, pinReleaseOf, readPin, unreleasedPin, upgradeProblem, upgradedEntry, upstreamTagCommit, writePin } from "../lib/pin.mjs";
 import { PROVIDER_MIN_AGE_HOURS, PROVIDER_VERSIONS_FILE, refreshProviderVersions, writeProviderVersions } from "../lib/providers.mjs";
 import { builderHomeProblem, builderReachable, runAsBuilder, testAsBuilder, withCandidate } from "../lib/builder.mjs";
-import { banners } from "../lib/notices.mjs";
+import { banners, holdLine } from "../lib/notices.mjs";
 import { prepareFix, unpack } from "../lib/prepare.mjs";
 import { channelPolicy, checkFloors, floorLine, needsFloorRaise, unpinnedProblem } from "../lib/channels.mjs";
 import { emptyDrift, renderDriftReport, upstreamSource } from "../lib/drift.mjs";
@@ -534,6 +534,16 @@ function makeRoutedError(message, needs, reasonClass, extra = {}) {
   return Object.assign(err, extra);
 }
 
+/**
+ * Records that `hold` ({ driftId, reasonClass }) was announced, once its banner went out, so a hold
+ * nobody was told about stays news. Another hold on show by then isn't the one announced.
+ */
+function markNotified({ driftId = null, reasonClass }) {
+  const state = readNeedsState();
+  if (!state || (state.driftId ?? null) !== driftId || state.reasonClass !== reasonClass) return;
+  writeNeedsState({ ...state, notifiedDriftId: driftId ?? state.notifiedDriftId ?? null, notifiedReasonClass: driftId ? null : reasonClass });
+}
+
 /** Persists a drift capsule + shared needs state and returns `{ driftId, shouldNotify }`. */
 function recordCapsuleAndNeeds({
   channel,
@@ -556,7 +566,6 @@ function recordCapsuleAndNeeds({
   gates = null,
   summary = "",
   existingDriftId = null,
-  markNotified = true,
   detail = null,
 }) {
   const prevNeeds = readNeedsState();
@@ -607,8 +616,8 @@ function recordCapsuleAndNeeds({
     fallbackVersion,
     notBefore,
     detail,
-    notifiedDriftId: markNotified ? (driftId ?? prevNeeds?.notifiedDriftId ?? null) : (prevNeeds?.notifiedDriftId ?? null),
-    notifiedReasonClass: markNotified ? (driftId ? null : reasonClass) : (prevNeeds?.notifiedReasonClass ?? null),
+    notifiedDriftId: prevNeeds?.notifiedDriftId ?? null,
+    notifiedReasonClass: prevNeeds?.notifiedReasonClass ?? null,
     updatedAt: new Date().toISOString(),
   });
   return { driftId, shouldNotify: !alreadyNotified };
@@ -1014,9 +1023,8 @@ async function chooseTarget(opts, current, {
 
 const heldLine = (held, installedRef) => {
   const first = held[0];
-  const reason = first.message.split("\n")[0].replace(/\.? ?Nothing was installed\.?$/, "");
-  const suffix = first.needs === "wait" ? "Will retry automatically once the waiting period ends." : "Run `blacksand t3 drift` to inspect.";
-  return `Staying on ${installedRef?.replace(/^v/, "") ?? "the installed build"}; ${first.ref.replace(/^v/, "")} is held (${reason}). ${suffix}`;
+  const next = ["wait", "retry"].includes(first.needs) ? "" : " Run `blacksand t3 drift` to inspect.";
+  return `Staying on ${installedRef?.replace(/^v/, "") ?? "the installed build"}. ${holdLine({ version: first.ref, needs: first.needs, detail: first.detail })}${next}`;
 };
 
 const channelOfRef = (ref) => (!ref ? null : /-nightly\./.test(ref) ? "nightly" : /-preview\./.test(ref) ? "preview" : "stable");
@@ -1402,7 +1410,7 @@ async function inspectStaged(staged) {
   }
 }
 
-async function buildStageVerifyAndActivate(build, current, opts, { lockText = null, verifiedHead = null } = {}) {
+async function buildStageVerifyAndActivate(build, current, opts, { lockText = null, verifiedHead = null, untoldHold = null } = {}) {
   let staged = null;
   let gates;
   try {
@@ -1446,7 +1454,7 @@ async function buildStageVerifyAndActivate(build, current, opts, { lockText = nu
     if (stageOnly) {
       keepPending(staged, build, { lockText });
       if (!opts.json) {
-        platform.notify(...banners.ready(build.version, leftOut));
+        if (platform.notify(...banners.ready(build.version, leftOut, untoldHold)) && untoldHold) markNotified(untoldHold);
       }
     } else {
       try {
@@ -1460,7 +1468,9 @@ async function buildStageVerifyAndActivate(build, current, opts, { lockText = nu
         staged = null;
         throw new Error(`${build.version} is built but couldn't be installed (${error.message}); it stays staged for recheck on the next update or restart`);
       }
-      if (!opts.json) platform.notify(...banners.installed(build.version, leftOut));
+      if (!opts.json) {
+        if (platform.notify(...banners.installed(build.version, leftOut, untoldHold)) && untoldHold) markNotified(untoldHold);
+      }
     }
     staged = null;
     if (session && !skipped.length) emit({ type: "compilation", cache: session.finish(compilation, gates) });
@@ -1501,7 +1511,9 @@ async function update(opts) {
     });
     publishHostStatus({ needs: auth.needs, policyHead: auth.head });
     emitOsc7501({ segment: channel, state: "held", needs: auth.needs, title: `policy ${auth.reasonClass}` });
-    if (!opts.json && shouldNotify) platform.notify(...banners.failed({ reasonClass: auth.reasonClass }));
+    if (!opts.json && shouldNotify) {
+      if (platform.notify(...banners.failed({ reasonClass: auth.reasonClass }))) markNotified({ reasonClass: auth.reasonClass });
+    }
     emit({ type: "error", message });
     process.exitCode = 1;
     return;
@@ -1545,7 +1557,7 @@ async function update(opts) {
         summary: error.message,
       });
       if (!opts.json && shouldNotify && needs !== "wait") {
-        platform.notify(...banners.failed({ reasonClass, current: current.version }));
+        if (platform.notify(...banners.failed({ reasonClass, current: current.version }))) markNotified({ reasonClass });
       }
     }
     publishHostStatus({ needs, policyHead: auth.head });
@@ -1592,6 +1604,16 @@ async function update(opts) {
     summary: newestHeld.message ?? "",
     detail: newestHeld.detail ?? null,
   });
+  // The hold, while it's worth a banner and nobody has been told.
+  const untoldHold = () => (newestHeld && newestHeldIsNews && !opts.json && !["wait", "retry"].includes(newestHeld.needs)
+    ? { ref: newestHeld.ref, needs: newestHeld.needs ?? "fix", reasonClass: newestHeld.reasonClass ?? "strict_rule_drift", driftId: newestHeldDriftId, detail: newestHeld.detail }
+    : null);
+  const tellHold = (meanwhile = {}) => {
+    const hold = untoldHold();
+    if (!hold) return;
+    newestHeldIsNews = false;
+    if (platform.notify(...banners.held({ version: hold.ref, current: current.version, needs: hold.needs, detail: hold.detail, ...meanwhile }))) markNotified(hold);
+  };
   // Nothing newer than the installed build passed, so its hold is what there is to show.
   const showNewestHeld = () => {
     log(heldLine(held, current.ref));
@@ -1602,9 +1624,7 @@ async function update(opts) {
       needs: newestHeld.needs ?? "fix",
       title: `${newestHeld.ref.replace(/^v/, "")} held`,
     });
-    if (!opts.json && newestHeldIsNews && newestHeld.needs !== "wait" && newestHeld.needs !== "retry") {
-      platform.notify(...banners.held({ version: newestHeld.ref, current: current.version, needs: newestHeld.needs, detail: newestHeld.detail }));
-    }
+    tellHold();
   };
   if (newestHeld) {
     ({ driftId: newestHeldDriftId, shouldNotify: newestHeldIsNews } = recordNewestHeld(sha !== current.sha ? build.version : null));
@@ -1636,6 +1656,7 @@ async function update(opts) {
     const failed = readJson(LAST_FAILURE, null);
     if (failed?.sha === sha && failed.blacksand === build.blacksand && failed.needs !== "retry" && failed.needs !== "wait") {
       log(`skipping ${ref} (${sha.slice(0, 10)}): this exact build already failed at ${failed.failedAt} (${failed.message}); fix and rerun with --force`);
+      tellHold();
       return;
     }
   }
@@ -1651,8 +1672,10 @@ async function update(opts) {
         log(`${ref} is already built and waiting for T3 Code (blacksand) to restart`);
         announceStaged(pending);
         publishHostStatus({ needs: newestHeld ? newestHeld.needs : "staged", driftId: newestHeldDriftId, targetVersion: build.version, policyHead: auth.head });
+        tellHold({ ready: build.version });
       } else {
         install(platform.pendingPath, pending, { allowDowngrade: Boolean(opts["allow-downgrade"]) });
+        tellHold({ installed: build.version });
         if (!newestHeld) publishHostStatus({ needs: "ok", policyHead: auth.head });
       }
       progress("done");
@@ -1664,7 +1687,7 @@ async function update(opts) {
   if (repair) log(`rebuilding ${ref} to repair installed dependencies`);
   else log(current.sha === sha ? `rebuilding ${ref} with the current strip rules` : `updating to ${ref} (${sha.slice(0, 10)})`);
   try {
-    const res = await buildStageVerifyAndActivate(build, current, opts, { lockText, verifiedHead: auth.head });
+    const res = await buildStageVerifyAndActivate(build, current, opts, { lockText, verifiedHead: auth.head, untoldHold: untoldHold() });
     if (!newestHeld) {
       clearNeedsState();
       publishHostStatus({ needs: res.staged ? "staged" : "ok", targetVersion: res.staged ? build.version : null, policyHead: auth.head });
@@ -1743,10 +1766,14 @@ async function update(opts) {
           try {
             floorLock = await readUpstreamLockfile(floorSha, { verifiedHead: auth.head });
           } catch {}
-          await buildStageVerifyAndActivate(floorBuild, current, opts, { lockText: floorLock, verifiedHead: auth.head });
-          publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
-          emitOsc7501({ segment: driftId ?? channel, state: "needs_fix", needs, title: `${build.version} ${reasonClass}` });
-          if (!opts.json && recorded.shouldNotify) platform.notify(...banners.baseline(floorBuild.version, build.version));
+          // Its banner says what's on hold: the newest release, or this one when it was the newest.
+          const hold = newestHeld ? untoldHold() : !opts.json && recorded.shouldNotify ? { ref, needs, reasonClass, driftId } : null;
+          await buildStageVerifyAndActivate(floorBuild, current, opts, { lockText: floorLock, verifiedHead: auth.head, untoldHold: hold });
+          const shown = newestHeld
+            ? { needs: newestHeld.needs ?? "fix", driftId: newestHeldDriftId, version: newestHeld.ref.replace(/^v/, ""), why: "held" }
+            : { needs, driftId, version: build.version, why: reasonClass };
+          publishHostStatus({ needs: shown.needs, driftId: shown.driftId, targetVersion: shown.version, policyHead: auth.head });
+          emitOsc7501({ segment: shown.driftId ?? channel, state: shown.needs === "wait" ? "waiting" : shown.needs === "fix" ? "needs_fix" : "held", needs: shown.needs, title: `${shown.version} ${shown.why}` });
           return;
         } catch (floorError) {
           log(`signed floor fallback ${auth.entry.floor.ref} also failed: ${floorError.message}`);
@@ -1756,7 +1783,9 @@ async function update(opts) {
       else {
         publishHostStatus({ needs, driftId, targetVersion: build.version, policyHead: auth.head });
         emitOsc7501({ segment: driftId ?? channel, state: needs === "fix" ? "needs_fix" : "held", needs, title: `${build.version} ${reasonClass}` });
-        if (!opts.json && recorded.shouldNotify) platform.notify(...banners.held({ version: build.version, current: current.version, needs, detail }));
+        if (!opts.json && recorded.shouldNotify) {
+          if (platform.notify(...banners.held({ version: build.version, current: current.version, needs, detail }))) markNotified({ driftId, reasonClass });
+        }
       }
     } else {
       publishHostStatus({ needs, targetVersion: build.version, policyHead: auth.head });
@@ -1764,6 +1793,8 @@ async function update(opts) {
       if (!opts.json && needs !== "retry" && needs !== "wait") {
         platform.notify(...banners.failed({ reasonClass, current: current.version }));
       }
+      // The newer release's hold doesn't depend on what stopped this one.
+      tellHold();
     }
     log(`update FAILED (${needs}/${reasonClass}), keeping the installed build: ${error.message}`);
     emit({ type: "error", message: headline });
@@ -1910,7 +1941,8 @@ function notesFor(current, sha, version, { verdict, held }) {
   const notes = releaseNotes(current.sha, sha, version);
   const lines = [];
   if (verdict?.skipped?.length) lines.push(`- blacksand-t3 leaves out: ${labelsOf(verdict.skipped).join(", ")} (upstream moved their code)`);
-  for (const { ref, message } of held) lines.push(`- blacksand-t3 skipped ${ref.replace(/^v/, "")}: ${message.split("\n")[0]}`);
+  // Fixed wording only: these sit among upstream's notes, and a failure's own text can quote upstream.
+  for (const { ref, needs, detail } of held) lines.push(`- ${holdLine({ version: ref, needs, detail })}`);
   if (!lines.length) return notes;
   if (!notes.length) return [{ version, note: lines.join("\n") }];
   return [{ ...notes[0], note: `${lines.join("\n")}\n${notes[0].note}` }, ...notes.slice(1)];
@@ -1953,8 +1985,7 @@ async function cmdPoll(opts) {
     }
 
     // Surface persisted (offline-safe!) or freshly detected L0 host-only evaluation state.
-    // Never write shared needs state from an unconfigured worktree, never set notifiedDriftId
-    // without actually notifying, and never wipe active policy/signing holds from cmdPoll (Opus M4 / M6).
+    // Never write shared needs state from an unconfigured worktree, and never wipe active policy/signing holds from cmdPoll (Opus M4 / M6).
     if (configured && release && chosen?.held?.length) {
       const first = chosen.held[0];
       recordCapsuleAndNeeds({
@@ -1971,7 +2002,6 @@ async function cmdPoll(opts) {
         fallbackVersion: available ? available.version : null,
         notBefore: first.notBefore ?? null,
         existingDriftId: first.driftId ?? null,
-        markNotified: false,
         summary: first.message ?? "",
         detail: first.detail ?? null,
       });
@@ -2449,7 +2479,11 @@ function cmdStatus() {
   const pending = readPending();
   const digest = blacksandDigest();
   const head = repoHeadCommit();
-  console.log(`installed: ${current?.sha ? `${current.ref} (${current.sha.slice(0, 10)}) at ${current.installedAt}` : "none"}`);
+  console.log(`installed: ${current?.sha ? `${current.ref} (${current.sha.slice(0, 10)}) at ${current.installedAt}` : "no installation recorded in this checkout"}`);
+  const elsewhere = current?.sha ? null : readJson(INSTALLED, null);
+  if (isReleaseTag(elsewhere?.ref) && /^[0-9a-f]{40}$/.test(elsewhere.sha) && !Number.isNaN(Date.parse(elsewhere.installedAt))) {
+    console.log(`last installed: ${elsewhere.ref} (${elsewhere.sha.slice(0, 10)}) at ${elsewhere.installedAt}, recorded by another checkout; run status there for its security findings`);
+  }
   if (current?.skipped?.length) console.log(`left out:  ${labelsOf(current.skipped).join(", ")} (blacksand t3 drift)`);
   if (pending) console.log(`staged:    ${pending.ref} (${pending.sha.slice(0, 10)}), subject to recheck on restart`);
   const behind = buildStateLine({ current, pending, head: digest });
@@ -2463,6 +2497,8 @@ function cmdStatus() {
   const needs = uiEvaluationProjection(readNeedsState(), { currentDigest: digest, currentSha: current?.sha, repoRoot: evaluationRepoRoot(), maintainer: Boolean(installConfig?.devRepo) });
   if (needs) {
     console.log(`held:      ${needs.toVersion ?? "upstream"} [${needs.needs}/${needs.reasonClass}]${needs.driftId ? ` (${needs.driftId})` : ""}`);
+    if (needs.detail) console.log(`           ${needs.detail}`);
+    if (needs.fallbackVersion && needs.fallbackVersion !== pending?.version) console.log(`fallback:  ${needs.fallbackVersion}, chosen meanwhile${current?.sha ? "" : "; whether it's ready isn't known in this checkout"}`);
   }
   console.log(trustLine({ head, recorded: verifiedHere(localGit(path.resolve(ROOT, "..", "..")), RECORD, Date.now()) }));
   console.log(`channel:   ${channelPolicy(readPin(), appChannel(), { soakHours: soakHoursFor(appChannel()), minAgeDays: MIN_AGE_DAYS })}`);
@@ -2471,7 +2507,7 @@ function cmdStatus() {
   const scheduled = platform.isScheduled();
   const runs = scheduled === "LaunchDaemon" ? " (LaunchDaemon: runs with nobody logged in)" : scheduled === "LaunchAgent" ? " (LaunchAgent: while you're logged in)" : "";
   const managed = installConfig?.externalSchedule === true ? " (managed outside blacksand-t3: install.sh --no-schedule)" : "";
-  console.log(`schedule:  ${scheduled ? `${schedule ? describeSchedule(schedule) : "daily"}${runs}` : "off"}${managed}`);
+  console.log(`schedule:  ${scheduled ? `${schedule ? describeSchedule(schedule) : current?.sha ? "daily" : "on; its times aren't recorded in this checkout"}${runs}` : "off"}${managed}`);
   console.log(`role:      ${installConfig?.role ?? "ui"}${installConfig ? "" : " (no state/install.json; ./install.sh saves it)"}`);
   if (installConfig?.devRepo) console.log(`dev-repo:  ${installConfig.devRepo}`);
   if (fs.existsSync(ACTIVATION)) console.log("interrupted: an install or rollback didn't finish; the next update or rollback finishes it");

@@ -573,15 +573,71 @@ test("one week away gives one review of the newest six-hour nightly, and the new
     publishHostStatus: (status) => shown.push(status), heldLine: ([first]) => first.ref,
     writeJsonAtomic: (_file, value) => verdicts.push(...Object.values(value)),
     recordCapsuleAndNeeds: (review) => { reviews.push(review); return { driftId: "dr_" + review.toSha[0], shouldNotify: true }; },
+    markNotified: ({ driftId }) => alerts.push(driftId),
     buildStageVerifyAndActivate: () => { throw Object.assign(new Error("flawed"), { needs: "maintainer", reasonClass: "integrity_mismatch", detail: "why" }); },
   });
-  ctx.platform.notify = (_title, line) => alerts.push(line);
+  ctx.platform.notify = (_title, line) => Boolean(alerts.push(line));
   await ctx.update({ channel: "nightly", force: true });
   assert.deepEqual(reviews.map(({ toSha, fallbackVersion }) => [toSha, Boolean(fallbackVersion)]), [[seventh.sha, true], [sixth.sha, false], [seventh.sha, false]]);
-  assert.deepEqual([shown.length, shown[0].driftId, "v" + shown[0].targetVersion, alerts], [1, "dr_7", seventh.ref, [banners.held({ version: seventh.ref, current: current.version, needs: "fix" })[1]]]);
+  assert.deepEqual([shown.length, shown[0].driftId, "v" + shown[0].targetVersion, alerts], [1, "dr_7", seventh.ref, [banners.held({ version: seventh.ref, current: current.version, needs: "fix" })[1], "dr_7"]]);
   const both = await offline();
   assert.deepEqual([both.sha, ...both.held.map(({ sha, detail }) => [sha, detail ?? null])], [current.sha, [seventh.sha, null], [sixth.sha, "why"]]);
   assert.equal(verdicts.at(-1).detail, "why");
+
+  // A hold counts as announced only once its banner was sent, and a fallback's banner carries it.
+  let state = null;
+  const real = { ...ctx };
+  Object.assign(ctx, {
+    readNeedsState: () => state, writeNeedsState: (value) => { state = value; }, clearNeedsState: () => { state = null; },
+    buildDriftCapsule: ({ toSha }) => ({ host: { driftId: "dr_" + toSha[0] } }), saveDriftCapsule: noop,
+  });
+  vm.runInContext(section("function markNotified(", "/** Publishes read-only host-status.json"), ctx);
+  const passUntold = (_build, _current, opts, { untoldHold }) => {
+    if (!opts.json) { alerts.push(["ready", untoldHold?.ref ?? null]); if (untoldHold) ctx.markNotified(untoldHold); }
+    return { staged: true };
+  };
+  ctx.buildStageVerifyAndActivate = passUntold;
+  const run = async (opts = {}) => { alerts.length = 0; await ctx.update({ channel: "nightly", force: true, ...opts }); return structuredClone(alerts); };
+  assert.deepEqual(await run({ json: true }), []);
+  assert.deepEqual([state.driftId, state.notifiedDriftId], ["dr_7", null], "the app's own download announces nothing, so the hold stays news");
+  assert.deepEqual(await run(), [["ready", seventh.ref]]);
+  assert.equal(state.notifiedDriftId, "dr_7");
+  assert.deepEqual(await run(), [["ready", null]], "told once");
+  // The fallback is already staged, so nothing is built: the hold still gets its one banner.
+  state = null;
+  pending = { ...sixth, version: sixth.ref.slice(1), channel: "nightly", blacksand: previous };
+  Object.assign(ctx, { stagedProblem: noop, announceStaged: noop });
+  ctx.platform.isRunning = () => true;
+  assert.deepEqual(await run({ force: false }), [banners.held({ version: seventh.ref, needs: "fix", ready: ctx.versionOf(sixth.ref, sixth.sha) })[1]]);
+  assert.deepEqual(await run({ force: false }), []);
+  // A notifier that sent nothing leaves the hold news, and so does another hold's banner.
+  state = null;
+  ctx.platform.notify = () => false;
+  await run({ force: false });
+  assert.deepEqual([state.driftId, state.notifiedDriftId], ["dr_7", null]);
+  ctx.markNotified({ driftId: "dr_6", reasonClass: "strict_rule_drift" });
+  assert.equal(state.notifiedDriftId, null);
+  ctx.platform.notify = (_title, line) => Boolean(alerts.push(line));
+  // The fallback fails for a passing reason: silent about itself, not about the hold.
+  ctx.buildStageVerifyAndActivate = () => { throw Object.assign(new Error("timed out"), { needs: "retry", reasonClass: "transient_network" }); };
+  assert.deepEqual(await run(), [banners.held({ version: seventh.ref, current: current.version, needs: "fix" })[1]]);
+  // A first install whose fallback fails too lands on the floor, and its one banner is about the newest release.
+  state = null;
+  const readJson = ctx.readJson, floors = [];
+  Object.assign(ctx, {
+    readJson: () => ({}), readPending: () => null, readUpstreamLockfile: async () => "lock", revParse: (name) => days.find((d) => d.ref === name || d.sha === name).sha,
+    buildStageVerifyAndActivate: (build, _current, _opts, { untoldHold }) => {
+      if (build.sha !== current.sha) throw Object.assign(new Error("flawed"), { needs: "maintainer", reasonClass: "integrity_mismatch" });
+      floors.push(untoldHold.ref);
+      ctx.markNotified(untoldHold);
+      return {};
+    },
+  });
+  assert.deepEqual(await run(), []);
+  assert.deepEqual([floors, state.driftId, state.notifiedDriftId], [[seventh.ref], "dr_7", "dr_7"]);
+  assert.deepEqual([shown.at(-1).driftId, "v" + shown.at(-1).targetVersion], ["dr_7", seventh.ref], "every surface shows the same hold");
+  Object.assign(ctx, real, { readJson });
+  ctx.platform.notify = (_title, line) => Boolean(alerts.push(line));
   Object.assign(ctx, { publishHostStatus: noop, heldLine: noop, writeJsonAtomic: noop, recordCapsuleAndNeeds: () => ({}) });
 
   // With every newer release held, the installed build stays, and nothing at or before it is tried.

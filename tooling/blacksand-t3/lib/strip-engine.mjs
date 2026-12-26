@@ -508,13 +508,33 @@ export function findHostSites(root, dirs) {
 /** Folders upstream keeps beside shipped source for stories, test data and benchmarks. */
 const UNSHIPPED = /(?:^|\/)(?:stories|testkit|testFixtures|benchmarks)\//;
 
+/** A name under a domain IANA keeps for examples. They resolve, so the host scan doesn't skip them. */
+const SAMPLE = /(^|\.)example\.(?:com|net|org)$/;
+/** What stands before a URL that is only shown: a word and a space (a sentence), or an input's placeholder. */
+const SHOWN = /(?:[a-z][,:]? |\bplaceholder(?:: ?|=\{?)["'`])$/i;
+
 /**
- * Points unfamiliar hosts in text that isn't code the app runs (comment-only lines, and
- * stories, testkits and benchmarks) at a name under .invalid, which never resolves. This
- * changes the source that is built, not what the host scan accepts: the scan reads the same
- * files afterwards and still stops on any unfamiliar host left. A wrong guess here (code on a
- * line that looks like a comment, or a story the app imports) ships a dead address, never a
- * live one. Returns the rewritten URLs as { host, where }.
+ * A URL with its sample host moved to the reserved .example TLD, which never resolves:
+ * proxy.example.com to proxy.example/, example.net to site.example/. Only in text that is shown:
+ * a URL that starts a string could be one code uses, and code can turn any name into another
+ * (new URL(x).origin + ".real.dev"), so that one is left to the host scan. So is a host partly
+ * built at runtime. The slash keeps text after the host (",x@real.dev") out of it.
+ */
+function deadSample(scheme, authority, host, before, after) {
+  if (!SAMPLE.test(host) || !SHOWN.test(before) || authority.includes("${")) return null;
+  const name = host.replace(SAMPLE, "$1example");
+  const label = name === "example" ? "site." : "";
+  const moved = authority.replace(/example\.(?:com|net|org)(\.?(?::\d*)?)$/i, `${label}example$1`);
+  return urlHost(scheme, moved) === label + name ? `${scheme}://${moved}${/^[/?#]/.test(after) ? "" : "/"}` : null;
+}
+
+/**
+ * Points unfamiliar hosts at names that never resolve: sample hosts in shown text (see
+ * deadSample), and any host in text that isn't code the app runs (comment-only lines, and stories, testkits
+ * and benchmarks). This changes the source that is built, not what the host scan accepts: the
+ * scan reads the same files afterwards and still stops on any unfamiliar host left. A wrong
+ * guess here (code on a line that looks like a comment, or a story the app imports) ships a
+ * dead address, never a live one. Returns the rewritten URLs as { host, where }.
  */
 export function defuseHosts(root, dirs, unfamiliar) {
   const found = [];
@@ -525,10 +545,16 @@ export function defuseHosts(root, dirs, unfamiliar) {
     const lines = text.split("\n");
     let changed = false;
     lines.forEach((line, index) => {
-      if (!line.includes("://") || !(everywhere || COMMENT_LINE.test(line))) return;
-      const next = line.replace(URL_LITERAL, (url, scheme, authority) => {
+      if (!line.includes("://")) return;
+      const inert = everywhere || COMMENT_LINE.test(line);
+      const next = line.replace(URL_LITERAL, (url, scheme, authority, at) => {
         const host = urlHost(scheme, authority);
         if (!host || !unfamiliar(host)) return url;
+        if (!inert) {
+          const sample = deadSample(scheme, authority, host, line.slice(0, at), line.slice(at + url.length));
+          if (sample) found.push({ host, where: `${relative}:${index + 1}` });
+          return sample ?? url;
+        }
         found.push({ host, where: `${relative}:${index + 1}` });
         const [, name, port = ""] = /^(.*?)(:\d+)?$/.exec(authority);
         const dead = urlHost(scheme, `${name}.invalid${port}`);

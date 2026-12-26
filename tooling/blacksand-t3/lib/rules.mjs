@@ -313,15 +313,6 @@ export const makeRules = ({ updater, build }) => [
     edits: [{ find: "`https://itunes.apple.com/lookup?bundleId=", replace: "`https://app-store-lookup.invalid/lookup?bundleId=" }],
   },
   {
-    id: "source-control/bitbucket-placeholder",
-    why: "Settings' example address, on a reserved name; the host scan stops any other form",
-    kind: "rewrite",
-    roots: ["packages"],
-    include: /\/packages\/source-control-bitbucket-data-center\/src\/shared\/definition\.ts$/,
-    find: /(?<=placeholder: "https:\/\/bitbucket)\.example\.com(?=")/,
-    replace: ".example",
-  },
-  {
     id: "server/model-manifest-bundled-only",
     why: "Fetches model-manifest.json from raw.githubusercontent.com/pingdotgg; each rebuild ships the bundled copy",
     file: "apps/server/src/server.ts",
@@ -2941,7 +2932,7 @@ export const makeRules = ({ updater, build }) => [
           "                      review={review}\n" +
           "                      currentVersion={state?.currentVersion}\n" +
           "                      isChecking={showCheckIcon}\n" +
-          '                      hasFallbackReady={action === "install"}\n' +
+          '                      readyVersion={action === "install" ? (state?.downloadedVersion ?? null) : null}\n' +
           "                      onClose={() => {\n" +
           "                        setDriftPopoverOpen(false);\n" +
           "                        setReleaseNotesOpen(false);\n" +
