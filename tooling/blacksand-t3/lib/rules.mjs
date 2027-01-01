@@ -2720,6 +2720,13 @@ export const makeRules = ({ updater, build }) => [
           "  const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);\n" +
           "  const [driftPopoverOpen, setDriftPopoverOpen] = useState(false);\n",
       },
+      // Nightly 7124 split the provider check's state. The hold's "check again" drives either one.
+      shapes(
+        ...[
+          ['  const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);\n', '(on: boolean) => setProviderCheck(on ? "button" : null)'],
+          ["  const [isCheckingProviders, setIsCheckingProviders] = useState(false);\n", "setIsCheckingProviders"],
+        ].map(([find, setter]) => ({ find, replace: `${find}  const setHoldCheckingProviders = ${setter};\n` })),
+      ),
       {
         find:
           "  const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({\n" +
@@ -2952,10 +2959,10 @@ export const makeRules = ({ updater, build }) => [
           "                          setCheckAnimationKey((key) => key + 1);\n" +
           "                        }\n" +
           "                        setIsActionPending(true);\n" +
-          '                        setProviderCheck("button");\n' +
+          '                        setHoldCheckingProviders(true);\n' +
           "                        void Promise.allSettled([\n" +
           "                          bridge.checkForUpdate(),\n" +
-          "                          checkProviderUpdates().finally(() => setProviderCheck(null)),\n" +
+          "                          checkProviderUpdates().finally(() => setHoldCheckingProviders(false)),\n" +
           "                        ]).then(() => setIsActionPending(false));\n" +
           "                      }}\n" +
           "                    />\n" +

@@ -338,6 +338,23 @@ test("a held update keeps its tooltip, button and popover, whatever upstream's o
   }
 });
 
+test("the hold's own check-again button drives whichever provider-check state upstream has", () => {
+  const id = "web/blacksand-sidebar-update-drift";
+  const rule = byId.get(id);
+  const edits = rule.edits.filter(({ alternatives }) => alternatives);
+  assert.equal(edits.length, 1);
+  const old = '  const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);\n';
+  const split = "  const [isCheckingProviders, setIsCheckingProviders] = useState(false);\n";
+  const run = (source) => apply(id, source, { ...rule, edits });
+  assert.match(run(old).out, /const setHoldCheckingProviders = \(on: boolean\) => setProviderCheck\(on \? "button" : null\);\n$/);
+  assert.match(run(split).out, /const setHoldCheckingProviders = setIsCheckingProviders;\n$/);
+  for (const source of ["", old + split, old + old, split.replace("false", "true")]) assert.equal(run(source).failures.length, 1, source);
+  // No other edit may call upstream's setters, which only the typecheck of a real build would catch.
+  const others = rule.edits.filter((edit) => !edits.includes(edit)).map(({ replace }) => replace).join("\n");
+  assert.match(others, /setHoldCheckingProviders\(true\)[\s\S]*setHoldCheckingProviders\(false\)/);
+  assert.doesNotMatch(others, /setProviderCheck|setIsCheckingProviders/);
+});
+
 test("the packaged icon is ours: upstream's compiled one and its name are left out", () => {
   const id = "desktop/app-icon-liquid-glass";
   const rule = byId.get(id);
