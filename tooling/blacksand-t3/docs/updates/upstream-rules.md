@@ -64,6 +64,14 @@ the audited one (`tooling/blacksand-t3/test/fixtures/pin-file-digests.json` hold
 digest named). Once the new pin is committed, a small cleanup removes everything that served
 only the old pin.
 
+One kind of unfamiliar address settles itself: one with a path, in a sentence the code only
+compares something with (`text !== "Learn more at https://…"`). The build points it at a name
+that never resolves (`defuseHosts` in `tooling/blacksand-t3/lib/strip-engine.mjs`), so a wrong
+guess ships a dead address, not a live one. The allowlist doesn't change, and the host scan
+still stops on any other use. The cost is that the comparison no longer matches. The update
+notes name the address, and a rule can restore the comparison, as `server/no-vercel-link-host`
+does.
+
 On an installed floating channel the updater checks every strict rule against
 the newest eligible release. A failure opens one review covering all outstanding
 rules for that release. The updater then tries the four releases before it, newest

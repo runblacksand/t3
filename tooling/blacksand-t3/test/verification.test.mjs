@@ -310,7 +310,7 @@ test("poll and download share metadata but always check the registry clock first
   const steps = [], files = [];
   let clocks = 0;
   const { ctx } = fixture({
-    path, STATE: "state", progress: (step) => steps.push(step),
+    path, STATE: "state", progress: (step) => steps.push(step), settledRepairs: (repairs) => repairs,
     clockProblem() { if (++clocks === 4) return "bad clock"; },
     dependencyAgeGate(base, next, { cacheFile, onProgress }) {
       files.push(cacheFile);

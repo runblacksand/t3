@@ -59,7 +59,7 @@ import {
 import { HttpError } from "../lib/http.mjs";
 import { loadFeed, refreshFeed } from "../lib/advisories.mjs";
 import { assess, carriedFindings, checkRelease, fresh, hold, policy, requireSafe, reviewExpired } from "../lib/protection.mjs";
-import { explainGate, explainHosts } from "../lib/explain.mjs";
+import { explainGate, explainHosts, settledLines, settledRepairs } from "../lib/explain.mjs";
 import { planRepairs, improvesInstalled } from "../lib/repairs.mjs";
 import { lockIdentities, validateInventory, MIN_AGE_DAYS, ageText, clockProblem, dependencyAgeGate, heldDependencies } from "../lib/gates.mjs";
 import {
@@ -742,6 +742,7 @@ async function verdictFor(ref, sha, current, { digest, mayCheck, force, channel,
     detail: result.needs === "maintainer" ? explainHosts(result.unfamiliarHosts) : null,
     hosts: result.needs === "maintainer" ? comparableHosts(result.unfamiliarHosts) : null,
     skipped: result.skipped ?? [],
+    settled: result.ok ? result.settled ?? [] : [],
   };
   recordVerdict(sha, digest, verdict);
   return verdict;
@@ -777,12 +778,12 @@ async function checkFloatingDependencies(ref, sha, baseline, { clockChecked, ver
   const newLock = await readUpstreamLockfile(sha, { verifiedHead });
   const { index } = await onlineFeed();
   const current = readJson(CURRENT, {});
-  await planRepairs(newLock, index, { known: alreadyInstalled(current, index), compared: Boolean(installedInventory(current)) });
+  const { repairs } = await planRepairs(newLock, index, { known: alreadyInstalled(current, index), compared: Boolean(installedInventory(current)) });
   const gate = await dependencyAgeGate(baseline.packages ?? baseline.text, newLock, {
     cacheFile: noCache ? null : path.join(STATE, "dependency-metadata.json"),
     onProgress: verifiedHead ? (counts) => progress("verifying dependencies", counts) : undefined,
   });
-  if (gate.ok) return { ok: true, lockText: newLock, clockChecked: true };
+  if (gate.ok) return { ok: true, lockText: newLock, clockChecked: true, settled: settledRepairs(repairs) };
   const details = heldDependencies(gate);
   if (gate.substituted.length) {
     return {
@@ -991,7 +992,11 @@ async function chooseTarget(opts, current, {
           log(`passing over ${ref}: ${depCheck.message.split("\n")[0]}`);
           continue;
         }
-        return finish({ ref, sha, verdict, held, lockText: depCheck.lockText, isFloorFallback: false });
+        // Kept with the verdict, so an offline poll's notes say it too.
+        const settled = [...(verdict?.settled ?? []).filter(({ kind }) => kind === "compared"), ...(depCheck.settled ?? [])];
+        const noted = verdict && { ...verdict, settled };
+        if (noted && (settled.length || verdict.settled?.length)) recordVerdict(sha, digest, noted);
+        return finish({ ref, sha, verdict: noted, held, lockText: depCheck.lockText, isFloorFallback: false });
       }
       return finish({ ref, sha, verdict, held, lockText: null, isFloorFallback: false });
     } catch (error) {
@@ -1951,6 +1956,7 @@ function notesFor(current, sha, version, { verdict, held }) {
   const notes = releaseNotes(current.sha, sha, version);
   const lines = [];
   if (verdict?.skipped?.length) lines.push(`- blacksand-t3 leaves out: ${labelsOf(verdict.skipped).join(", ")} (upstream moved their code)`);
+  for (const line of settledLines(verdict?.settled)) lines.push(`- ${line}`);
   // Fixed wording only: these sit among upstream's notes, and a failure's own text can quote upstream.
   for (const { ref, needs, detail } of held) lines.push(`- ${holdLine({ version: ref, needs, detail })}`);
   if (!lines.length) return notes;

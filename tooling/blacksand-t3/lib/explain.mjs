@@ -47,6 +47,31 @@ export function explainHosts(hosts) {
   return checked(`${all.length} ${all.length === 1 ? "address needs" : "addresses need"} review${which}.`);
 }
 
+/**
+ * One line for the update notes per thing that would have held the release and was settled by rule:
+ * { kind: "compared", host }, { kind: "successor", pkg, was } or { kind: "carried", pkg }.
+ * Anything that isn't exactly one of these says nothing.
+ */
+export function settledLines(settled) {
+  const lines = (Array.isArray(settled) ? settled : []).slice(0, 20).map((entry) => {
+    const { kind, host, pkg, was } = entry ?? {};
+    const exact = (value) => typeof value === "string" && value.length <= 100 && PACKAGE.test(value);
+    if (kind === "compared" && typeof host === "string" && host.length <= 60 && HOST.test(host)) {
+      return `Made ${host} unreachable: it only stood in text the app compares. That comparison no longer matches.`;
+    }
+    if (kind === "successor" && exact(pkg) && exact(was)) return `Uses ${named(pkg)} in place of the reviewed ${named(was)}: a later release from the same source, with verified provenance.`;
+    if (kind === "carried" && exact(pkg)) return `${named(pkg)} fixes more serious flaws, and still has a low-severity one the version before it has too.`;
+    return null;
+  });
+  return [...new Set(lines.filter((line) => line && checked(line)))];
+}
+
+/** What a repair plan (lib/repairs.mjs) settled, for settledLines. */
+export const settledRepairs = (repairs = []) => repairs.flatMap(({ selector, version, successorOf, carried }) => {
+  const pkg = `${selector.slice(0, selector.lastIndexOf("@"))}@${version}`;
+  return [...(successorOf ? [{ kind: "successor", pkg, was: successorOf }] : []), ...(carried?.length ? [{ kind: "carried", pkg }] : [])];
+});
+
 /** `gate`: a failed dependencyAgeGate result. */
 export function explainGate({ substituted = [], unknown = [], advisories = [] }) {
   if (substituted.length) return checked(`${named(substituted[0].pkg)} doesn't match the contents recorded for that version.` + more(substituted.length - 1, "package doesn't match", "packages don't match"));

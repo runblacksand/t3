@@ -12,6 +12,7 @@
       "previousPublisher": "isaacs",
       "repository": "https://github.com/isaacs/node-tar",
       "commit": "25e6983ca08a87a91b7500945848e73a97128073",
+      "workflow": ".github/workflows/release.yml",
       "parents": {
         "app-builder-lib@26.16.1": {
           "integrity": "sha512-FhaO6YOup01ZfQW0Z6gt3AyukJjv1gW4uFK47jTgwcHZKqyN/fSlK2LqPf9tAeZYLP2bRJLDzeOkRImsw2X4Pg==",

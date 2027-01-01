@@ -226,7 +226,8 @@ export function strip({ sha, build = null, skipped = new Map(), baseline = null,
       throw routeStrictFailure(failure, strict, unknownSourceHosts(), findHostSites(WORK, HOST_SCAN_DIRS));
     }
     if (skipped.size) log(`left out: ${[...skipped.keys()].join(", ")}`);
-    return { skipped, drift, rules, featureOf };
+    const compared = [...new Set(dead.filter((entry) => entry.compared).map(({ host }) => host))].sort();
+    return { skipped, drift, rules, featureOf, compared };
   }
 }
 
@@ -656,10 +657,10 @@ export function checkRules(ref, { baseline = null } = {}) {
   checkoutWork(ref);
   const sha = mirrorOut(["rev-parse", "HEAD"], { dir: WORK });
   try {
-    const { skipped, drift } = strip({ sha, baseline, version: /^v\d/.test(ref) ? ref.slice(1) : null });
+    const { skipped, drift, compared } = strip({ sha, baseline, version: /^v\d/.test(ref) ? ref.slice(1) : null });
     const hosts = checkSourceHosts(WORK);
     log(skipped.size ? `rules apply, leaving out: ${[...skipped.keys()].join(", ")}` : "all rules apply cleanly");
-    return { ok: true, sha, skipped: [...skipped.keys()], drift, hosts, needs: null, reasonClass: null, ruleIds: [], unfamiliarHosts: [] };
+    return { ok: true, sha, skipped: [...skipped.keys()], drift, hosts, settled: compared.map((host) => ({ kind: "compared", host })), needs: null, reasonClass: null, ruleIds: [], unfamiliarHosts: [] };
   } catch (error) {
     if (error instanceof StrictDrift) {
       log(error.message);
