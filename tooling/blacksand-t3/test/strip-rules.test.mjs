@@ -551,33 +551,35 @@ test("the Cursor SDK worker trusts the OS's roots like the server, and a moved l
 
 test("the handoff adapter requires the reviewed migration, exact pin and reviewed source", () => {
   const deps = fix => makeRules({ updater: {}, build: { repairs: [fix] } }).filter(rule => rule.id.startsWith("deps/server-tar-"));
-  const fix = { selector: "tar@7.5.22", version: "8.1.9", parents: {}, serverTar: true };
-  for (const change of [{ serverTar: false }, { parents: null }, { version: "8.2.0" }]) {
+  const fix = { selector: "tar@7.5.22", version: "8.2.3", parents: {}, serverTar: true };
+  for (const change of [{ serverTar: false }, { parents: null }, { version: "8.1.9" }]) {
     assert.equal(deps({ ...fix, ...change }).length, 0);
   }
   const [pin, adapter] = deps(fix);
   const line = '    "tar": "7.5.22",';
-  assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.1.9",', failures: [] });
+  assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.2.3",', failures: [] });
   assert.equal(apply(pin.id, line + line, pin).failures.length, 1);
   assert.equal(apply(adapter.id, "unreviewed", adapter).failures.length, 1);
-  // Upstream's file at 283517ff. Imports may move; the reviewed code and the tar import may not.
-  const reviewed = gunzipSync(fs.readFileSync(new URL("./fixtures/upstream-HandoffScratch-283517ff.ts.gz", import.meta.url)), { maxOutputLength: 1 << 20 }).toString();
-  const { out, failures } = apply(adapter.id, reviewed, adapter);
-  assert.deepEqual(failures, []);
-  assert.match(out, /Tar\.extract\(\{\n {6}input: archive,[\s\S]*codecs: \[\],[\s\S]*catch: \(\) => invalid,/);
-  assert.doesNotMatch(out, /extractor|zstd|brotli/);
-  assert.deepEqual(apply(adapter.id, reviewed.replace("@t3tools/contracts/peerLink", "@t3tools/contracts"), adapter).failures, []);
-  for (const [from, to] of [["strict: true", "strict: false"], ["0o7000", "0o4000"], ["keep: true,", ""], ['from "tar"', 'from "tar-fork"'], ["const fs = yield*", "import(\"x\"); const fs = yield*"]]) {
-    assert.ok(reviewed.includes(from), from);
-    assert.equal(apply(adapter.id, reviewed.replace(from, to), adapter).failures.length, 1, to);
-  }
-  // Nothing but imports may stand above the reviewed code, and the tar import must be real.
-  const tar = 'import * as Tar from "tar";';
-  for (const changed of [
-    'fetch("x");\n' + reviewed, 'import("x");\n' + reviewed, reviewed.replace(tar, tar + '\nfetch("x");'),
-    reviewed.replace(tar, "/*\n" + tar + '\n*/\nimport * as Tar from "./other";'), reviewed.replace(tar, "// " + tar),
-  ]) {
-    assert.deepEqual(apply(adapter.id, changed, adapter).failures.map(({ file }) => file), [adapter.file], "refused, and the hold names the file");
+  // Upstream's files at 283517ff and 890b3d08. Imports may move; the reviewed code and the tar import may not.
+  for (const at of ["283517ff", "890b3d08"]) {
+    const reviewed = gunzipSync(fs.readFileSync(new URL(`./fixtures/upstream-HandoffScratch-${at}.ts.gz`, import.meta.url)), { maxOutputLength: 1 << 20 }).toString();
+    const { out, failures } = apply(adapter.id, reviewed, adapter);
+    assert.deepEqual(failures, []);
+    assert.match(out, /Tar\.extract\(\{\n {6}input: archive,[\s\S]*codecs: \[\],[\s\S]*catch: \(\) => invalid,/);
+    assert.doesNotMatch(out, /extractor|zstd|brotli/);
+    assert.deepEqual(apply(adapter.id, reviewed.replace("@t3tools/contracts/peerLink", "@t3tools/contracts"), adapter).failures, []);
+    for (const [from, to] of [["strict: true", "strict: false"], ["0o7000", "0o4000"], ["keep: true,", ""], ['from "tar"', 'from "tar-fork"'], ["const fs = yield*", "import(\"x\"); const fs = yield*"]]) {
+      assert.ok(reviewed.includes(from), from);
+      assert.equal(apply(adapter.id, reviewed.replace(from, to), adapter).failures.length, 1, to);
+    }
+    // Nothing but imports may stand above the reviewed code, and the tar import must be real.
+    const tar = 'import * as Tar from "tar";';
+    for (const changed of [
+      'fetch("x");\n' + reviewed, 'import("x");\n' + reviewed, reviewed.replace(tar, tar + '\nfetch("x");'),
+      reviewed.replace(tar, "/*\n" + tar + '\n*/\nimport * as Tar from "./other";'), reviewed.replace(tar, "// " + tar),
+    ]) {
+      assert.deepEqual(apply(adapter.id, changed, adapter).failures.map(({ file }) => file), [adapter.file], "refused, and the hold names the file");
+    }
   }
 });
 

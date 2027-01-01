@@ -1286,12 +1286,12 @@ export const makeRules = ({ updater, build }) => [
   },
 
   // ----------------------------------------- dependency & device-tool guards --
-  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.1.9") ? [
+  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.2.3") ? [
     {
       id: "deps/server-tar-pin",
       why: "Move the server's exact tar pin with the reviewed transitive migration",
       file: "apps/server/package.json",
-      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.1.9",' }],
+      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.2.3",' }],
     },
     {
       id: "deps/server-tar-handoff",
@@ -1302,8 +1302,11 @@ export const makeRules = ({ updater, build }) => [
         // Only plain imports, tar among them, may stand above the reviewed code.
         const [imports] = /^(?:\n*import (?:[\w*{][^;"'()]* from )?"[^"\n]+";\n)*/.exec(source);
         const body = source.slice(imports.length);
-        if (!imports.includes('\nimport * as Tar from "tar";\n') || createHash("sha256").update(body).digest("hex") !==
-            "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2") {
+        if (!imports.includes('\nimport * as Tar from "tar";\n') || ![
+          "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2", // the signed floor's, nightly 6720
+          // Nightly 7124 may gzip the upload. Node unpacks it, size-capped, before tar sees plain bytes.
+          "3b83b711353b260d103208520e0b8c15bbe8e896f054c25d2fd8675d9bf7d461",
+        ].includes(createHash("sha256").update(body).digest("hex"))) {
           throw new RuleDrift("Unreviewed tar handoff implementation", { file });
         }
         return source

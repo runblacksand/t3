@@ -9,21 +9,21 @@ import { planRepairs } from "../lib/repairs.mjs";
 import { checkResolution } from "../lib/resolution.mjs";
 
 const review = policy.reviews.find(r => r.source === "tar@7.5.22");
-const now = Date.parse("2026-12-19T00:00:00Z");
+const now = Date.parse("2027-01-01T00:30:00Z");
 const parent = "node-gyp@12.4.0";
 const p = review.parents[parent];
 const hash = createHash("sha256").update(readFileSync(new URL("../lib/files/migrations/" + p.patch, import.meta.url))).digest("hex");
 const index = new Map([["tar", [["GHSA-test", "HIGH", ["7.5.22"]]]]]);
 const source = { repository: review.repository, _npmUser: { name: "isaacs" }, dist: { integrity: review.sourceIntegrity } };
 const target = { repository: review.repository, _npmUser: { name: "GitHub Actions" }, gitHead: review.commit,
-  dist: { integrity: review.integrity, attestations: { url: "https://registry.npmjs.org/-/npm/v1/attestations/tar@8.1.9",
+  dist: { integrity: review.integrity, attestations: { url: "https://registry.npmjs.org/-/npm/v1/attestations/tar@8.2.3",
     provenance: { predicateType: "https://slsa.dev/provenance/v1" } } } };
 const meta = name => name === "tar"
-  ? { time: { "8.1.9": "2026-12-15T17:45:00Z" }, versions: { "7.5.22": source, "8.1.9": target } }
+  ? { time: { "8.2.3": "2026-12-28T00:16:24Z" }, versions: { "7.5.22": source, "8.2.3": target } }
   : { versions: { "12.4.0": { dist: { integrity: p.integrity }, dependencies: { tar: "^7.5.4" } } } };
 
 function lock(resolved = false) {
-  const version = resolved ? "8.1.9" : "7.5.22";
+  const version = resolved ? "8.2.3" : "7.5.22";
   const suffix = resolved ? "(patch_hash=" + hash + ")" : "";
   return `lockfileVersion: '9.0'
 ${resolved ? "patchedDependencies:\n  node-gyp@12.4.0: " + hash : ""}
@@ -51,9 +51,9 @@ snapshots:
 
 test("migration applies only to reviewed consumers and validates the effective patch before install", async () => {
   const { repairs, expected, prunable } = await planRepairs(lock(), index, { meta, now });
-  assert.deepEqual(repairs, [{ selector: review.source, version: "8.1.9", integrity: review.integrity, parents: { [parent]: p } }]);
+  assert.deepEqual(repairs, [{ selector: review.source, version: "8.2.3", integrity: review.integrity, parents: { [parent]: p } }]);
   const settings = addOverrides("\noverrides:\n", repairs);
-  assert.match(settings, /"node-gyp@12.4.0>tar": 8.1.9/);
+  assert.match(settings, /"node-gyp@12.4.0>tar": 8.2.3/);
   assert.match(settings, /patches\/blacksand-node-gyp-tar8.patch/);
   assert.equal(overrideFor("tar@8.0.0", repairs), null);
   assert.equal(raiseCatalog("catalog:\n  tar: ^7.5.22", repairs), "catalog:\n  tar: ^7.5.22");
@@ -77,12 +77,12 @@ test("a migration never authorizes arbitrary publishers, new consumers, changed 
   await reject(lock().replace(p.integrity, "sha512-AAAA"));
   await reject(lock().replace("      node-gyp:", "      tar: 7.5.22\n      node-gyp:"));
   await reject(lock(), { now: Date.parse(review.expires) });
-  await reject(lock(), {}, new Map([["tar", [...index.get("tar"), ["GHSA-new", "HIGH", ["8.1.9"]]]]]));
+  await reject(lock(), {}, new Map([["tar", [...index.get("tar"), ["GHSA-new", "HIGH", ["8.2.3"]]]]]));
   for (const change of [{ gitHead: "a".repeat(40) }, { _npmUser: { name: "other" } }, { repository: "github:other/tar" },
     { dist: { integrity: review.integrity } }, { dist: { ...target.dist, integrity: "sha512-AAAA" } }]) {
     await reject(lock(), { meta: name => {
       const pack = meta(name);
-      if (name === "tar") pack.versions["8.1.9"] = { ...target, ...change };
+      if (name === "tar") pack.versions["8.2.3"] = { ...target, ...change };
       return pack;
     } });
   }
@@ -94,7 +94,7 @@ test("a migration never authorizes arbitrary publishers, new consumers, changed 
 
 test("only the exact server tar dependency can accompany the reviewed migration", async () => {
   const server = (resolved = false) => {
-    const version = resolved ? "8.1.9" : "7.5.22";
+    const version = resolved ? "8.2.3" : "7.5.22";
     return "---\nlockfileVersion: '9.0'\nimporters: {}\n---\n" + lock(resolved).replace("packages:\n",
       "  apps/server:\n    dependencies:\n      tar: {specifier: " + version + ", version: " + version + "}\npackages:\n");
   };
