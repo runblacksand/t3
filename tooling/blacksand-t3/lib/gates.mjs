@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 
 import { readPrivateJson, writeJsonAtomic } from "./atomic-file.mjs";
-import { policy, reviewed } from "./protection.mjs";
+import { policy, reviewed, succeeds } from "./protection.mjs";
 import { request } from "./http.mjs";
 import { inTree, parseLockfile, splitPackage } from "./lockfile.mjs";
 import { compareVersions, parseVersion } from "./semver.mjs";
@@ -280,12 +280,14 @@ export async function dependencyAgeGate(baseLock, newLock, {
         integrity: registryIntegrity(info?.dist), notes: advisoryNotes(version, earlier.get(name) ?? [], meta),
       };
       if (migration) {
-        const r = policy.reviews.find(r => r.scope === "migration" && r.source === migration.source && r.pkg === pkg);
+        const r = policy.reviews.find(r => r.scope === "migration" && r.source === migration.source && (r.pkg === pkg || succeeds(r, pkg)));
+        // A successor's bytes and commit come from the owner's provenance check (lib/repairs.mjs).
+        const approved = r?.pkg === pkg ? r : { integrity: migration.integrity, commit: migration.commit };
         const before = r && meta?.versions?.[splitPackage(r.source).version];
         const attestation = info?.dist?.attestations;
-        if (!r || Date.parse(r.expires) <= now || locked !== r.integrity || base.get(r.source) !== r.sourceIntegrity ||
+        if (!r || Date.parse(r.expires) <= now || !approved.integrity || !approved.commit || locked !== approved.integrity || base.get(r.source) !== r.sourceIntegrity ||
             registryIntegrity(before?.dist) !== r.sourceIntegrity || before?._npmUser?.name !== r.previousPublisher ||
-            info?._npmUser?.name !== r.publisher || info?.gitHead !== r.commit ||
+            info?._npmUser?.name !== r.publisher || info?.gitHead !== approved.commit ||
             repoOf(before.repository) !== r.repository || repoOf(info.repository) !== r.repository ||
             attestation?.url !== REGISTRY + "/-/npm/v1/attestations/" + pkg ||
             attestation.provenance?.predicateType !== "https://slsa.dev/provenance/v1") {

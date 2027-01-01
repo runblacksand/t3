@@ -528,13 +528,31 @@ function deadSample(scheme, authority, host, before, after) {
   return urlHost(scheme, moved) === label + name ? `${scheme}://${moved}${/^[/?#]/.test(after) ? "" : "/"}` : null;
 }
 
+/** Up to a string that `===` or `!==` compares, and the words before an address in it. */
+const COMPARED = /(?:^|[^=!<>])[!=]==\s*(["'])(?:(?!\1)[^\\`])*[a-z][,:]?(?: |\]\()$/i;
+/** From the address to the string's end, and what may follow for the string to go nowhere else. */
+const COMPARED_END = { '"': /^[^"\\]*"\s*(?:$|[);]|&&|\|\||\?(?![?.]))/, "'": /^[^'\\]*'\s*(?:$|[);]|&&|\|\||\?(?![?.]))/ };
+
+/**
+ * Whether the URL between `before` and `after` stands in a sentence the code only compares
+ * something with (`text !== "Learn more at https://…"`), on one line or right after the operator.
+ * An address that is the whole string isn't a sentence: code may go on to use it. The address must
+ * have a path, so text joined on after it can't become part of the host.
+ */
+function onlyCompared(authority, before, after, previous, next) {
+  if (authority.includes("${") || !/^[/?#]/.test(after) || /^\s*[+\-*/%.,[(`?]/.test(next)) return false;
+  const quote = COMPARED.exec((/[!=]==\s*$/.test(previous) && /^\s*["']/.test(before) ? previous.trimEnd() + " " : "") + before)?.[1];
+  return Boolean(quote) && COMPARED_END[quote].test(after);
+}
+
 /**
  * Points unfamiliar hosts at names that never resolve: sample hosts in shown text (see
- * deadSample), and any host in text that isn't code the app runs (comment-only lines, and stories, testkits
+ * deadSample), a host in a sentence that is only compared (see onlyCompared), and any host in text that isn't code the app runs (comment-only lines, and stories, testkits
  * and benchmarks). This changes the source that is built, not what the host scan accepts: the
  * scan reads the same files afterwards and still stops on any unfamiliar host left. A wrong
  * guess here (code on a line that looks like a comment, or a story the app imports) ships a
- * dead address, never a live one. Returns the rewritten URLs as { host, where }.
+ * dead address, never a live one. A comparison whose text changed no longer matches, so those are
+ * marked `compared` and the update notes name them. Returns the rewritten URLs as { host, where }.
  */
 export function defuseHosts(root, dirs, unfamiliar) {
   const found = [];
@@ -552,10 +570,13 @@ export function defuseHosts(root, dirs, unfamiliar) {
         if (!host || !unfamiliar(host)) return url;
         if (!inert) {
           const sample = deadSample(scheme, authority, host, line.slice(0, at), line.slice(at + url.length));
-          if (sample) found.push({ host, where: `${relative}:${index + 1}` });
-          return sample ?? url;
+          if (sample) {
+            found.push({ host, where: `${relative}:${index + 1}` });
+            return sample;
+          }
+          if (!onlyCompared(authority, line.slice(0, at), line.slice(at + url.length), lines[index - 1] ?? "", lines[index + 1] ?? "")) return url;
         }
-        found.push({ host, where: `${relative}:${index + 1}` });
+        found.push({ host, where: `${relative}:${index + 1}`, ...(!inert && { compared: true }) });
         const [, name, port = ""] = /^(.*?)(:\d+)?$/.exec(authority);
         const dead = urlHost(scheme, `${name}.invalid${port}`);
         return dead?.endsWith(".invalid") ? `${scheme}://${name}.invalid${port}` : `${scheme}://defused.invalid`;

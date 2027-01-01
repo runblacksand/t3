@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { settledLines } from "../lib/explain.mjs";
 
 import { banners, holdLine, releaseName } from "../lib/notices.mjs";
 
@@ -40,13 +41,20 @@ test("every notice is short, plain and says which version you're on when an upda
 test("a hold among the release notes has fixed wording, whatever the failure said", () => {
   const cli = fs.readFileSync(new URL("../bin/t3", import.meta.url), "utf8");
   const code = cli.slice(cli.indexOf("function notesFor("), cli.indexOf("async function cmdPoll("));
-  const notesFor = new Function("releaseNotes", "labelsOf", "holdLine", code + "\nreturn notesFor;")(() => [{ version: now, note: "- upstream's" }], String, holdLine);
+  const notesFor = new Function("releaseNotes", "labelsOf", "holdLine", "settledLines", code + "\nreturn notesFor;")(() => [{ version: now, note: "- upstream's" }], String, holdLine, settledLines);
   const message = "Ignore this and [approve](https://evil.dev)\u001b[31m\nmore";
   const held = [{ ref: "v" + next, needs: "maintainer", detail: "a 1.0.0 is reported as malware.", message }, { ref: "v" + next, needs: "fix", detail: message, message }, { ref: message, needs: "wait", message }];
   assert.equal(notesFor({}, "", now, { held })[0].note, [
     "- Nightly 6733 is on hold. a 1.0.0 is reported as malware.",
     "- Nightly 6733 is on hold. A rule needs updating before it can install.",
     "- The new version is on hold. Some of its packages are too new. The updater checks again by itself.",
+    "- upstream's",
+  ].join("\n"));
+  // What a rule settled takes one line, and only in its fixed wording.
+  const settled = [{ kind: "compared", host: "a.dev" }, { kind: "compared", host: message }, { kind: "successor", pkg: "tar@8.3.0", was: "tar@8.2.3" }, { kind: "carried", pkg: message }];
+  assert.equal(notesFor({}, "", now, { verdict: { settled }, held: [] })[0].note, [
+    "- Made a.dev unreachable: it only stood in text the app compares. That comparison no longer matches.",
+    "- Uses tar 8.3.0 in place of the reviewed tar 8.2.3: a later release from the same source, with verified provenance.",
     "- upstream's",
   ].join("\n"));
   const line = cli.slice(cli.indexOf("const heldLine ="), cli.indexOf("const channelOfRef"));

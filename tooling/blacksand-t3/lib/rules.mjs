@@ -1286,12 +1286,12 @@ export const makeRules = ({ updater, build }) => [
   },
 
   // ----------------------------------------- dependency & device-tool guards --
-  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.2.3") ? [
+  ...(build?.repairs ?? []).filter(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && /^8\.\d+\.\d+$/.test(fix.version)).flatMap(({ version }) => [
     {
       id: "deps/server-tar-pin",
       why: "Move the server's exact tar pin with the reviewed transitive migration",
       file: "apps/server/package.json",
-      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.2.3",' }],
+      edits: [{ find: '    "tar": "7.5.22",', replace: `    "tar": "${version}",` }],
     },
     {
       id: "deps/server-tar-handoff",
@@ -1317,7 +1317,7 @@ export const makeRules = ({ updater, build }) => [
             "    }),\n    catch: () => invalid,");
       },
     },
-  ] : []),
+  ]),
   ...(build?.repairs ?? []).flatMap(fix => Object.values(fix.parents ?? {}).filter(p => p.patch).map(({ patch }) => ({
     id: "deps/" + patch, kind: "write", file: "patches/blacksand-" + patch,
     why: "Adapt a reviewed consumer to the replacement API", content: readFile("migrations/" + patch),

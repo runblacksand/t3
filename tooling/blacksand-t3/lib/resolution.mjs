@@ -52,14 +52,14 @@ export async function checkResolution(baseText, resolvedText, { overrides = read
     if (resolved.get(pkg) !== integrity) throw new Error("Missing or substituted dependency repair: " + pkg);
   }
   const migrations = [];
-  for (const { selector, version, parents, serverTar } of overrides) {
+  for (const { selector, version, integrity, commit, parents, serverTar } of overrides) {
     if (!parents) continue;
     const name = splitPackage(selector).name;
     const pkg = name + "@" + version;
-    migrations.push({ source: selector, pkg });
+    migrations.push({ source: selector, pkg, integrity, commit });
     const seen = new Set();
     const unexpected = serverTar
-      ? selector !== "tar@7.5.22" || pkg !== "tar@8.2.3" ||
+      ? selector !== "tar@7.5.22" || !/^tar@8\.\d+\.\d+$/.test(pkg) ||
         !serverTarPin(parseLockfile(baseText), selector) || !serverTarPin(lock, pkg)
       : lock.constraints.has(pkg);
     if (unexpected || lock.patched.has(pkg) || lock.patched.has(name)) throw new Error("Unexpected migration target: " + pkg);

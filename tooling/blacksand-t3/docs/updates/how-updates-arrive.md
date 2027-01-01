@@ -131,6 +131,24 @@ bytes, expired reviews and new blocking advisories require another decision.
 Once upstream removes the affected version the review does nothing. Remove
 unused reviews and patches when the supported floors no longer need them.
 
+A migration review that names its release `workflow` also covers a later stable
+release on the same major version, but only once an advisory covers the reviewed
+one. The later release must have no advisory of any severity, be at least 24 hours
+old, and come from the same publisher and repository. Before T3 uses it,
+Sigstore's `cosign` must prove that this workflow built those exact bytes from
+that version's tag (`lib/provenance.mjs`). That check contacts npm and, when
+cosign refreshes its trust root, Sigstore. If cosign isn't installed or anything
+doesn't match, the release is held as before. The adaptation patches were written
+for the reviewed version, so the full build, endpoint scan and network check
+decide whether the later one works.
+
+A low-severity finding that the old version has too doesn't rule out a replacement
+that fixes the old one's serious findings. T3 prefers a replacement without one.
+npm advisories have no reliable platform field, so this doesn't ask whether the
+finding applies to macOS.
+
+The update notes say in one line what was settled this way.
+
 If the installed commit needs a repair, a scheduled update can rebuild that
 same commit, even while a newer nightly is held. A repair still goes through
 the full build, endpoint scan, tripwire and activation checks. The receipt

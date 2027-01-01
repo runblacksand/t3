@@ -3,7 +3,8 @@
 import { dependencyAgeGate, lockIdentities, npmMeta, pool, registryIntegrity } from "./gates.mjs";
 import { explainDependencies } from "./explain.mjs";
 import { parseLockfile, reachablePackages, splitPackage, usedByApp, withoutPeers } from "./lockfile.mjs";
-import { assess, matches, policy, requireSafe } from "./protection.mjs";
+import { assess, matches, policy, requireSafe, succeeds } from "./protection.mjs";
+import { verifyProvenance } from "./provenance.mjs";
 import { expectedPackages, serverTarPin } from "./resolution.mjs";
 import { compareVersions, lineOf, parseVersion, satisfies } from "./semver.mjs";
 
@@ -84,7 +85,7 @@ export function improvesInstalled(flagged, { expected, repairs }, locked) {
   });
 }
 
-export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null, known = new Set(), compared = false } = {}) {
+export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(), log = () => {}, opportunistic = false, only = null, known = new Set(), compared = false, provenance = verifyProvenance } = {}) {
   const lock = parseLockfile(text);
   const locked = lockIdentities(lock);
   const expected = expectedPackages(lock);
@@ -130,13 +131,17 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
       // The sole direct pin has its own mandatory manifest and source edits.
       const review = !only && !ranges.length && policy.reviews.find(r => r.scope === "migration" &&
         r.source === selector && r.sourceIntegrity === locked.get(selector) && Date.parse(r.expires) > now);
-      if (serverTar && (review?.pkg !== "tar@8.2.3" || !incoming.length)) return;
+      if (serverTar && (!review || !incoming.length)) return;
       const migration = review && splitPackage(review.pkg).version;
-      const candidates = Object.keys(pack.versions).filter(v => stable(v) && (lineOf(v) === lineOf(old) || v === migration) &&
+      // Once an advisory covers the reviewed version, a later release of it may stand in.
+      const successor = v => Boolean(review) && succeeds(review, name + "@" + v) && Boolean(matches(review.pkg, index).length);
+      // A low finding the old version has too is no reason to keep the old version's high ones.
+      const carried = (v, [id, level]) => ["LOW", "NEGLIGIBLE"].includes(level) && previous.has(id);
+      const candidates = Object.keys(pack.versions).filter(v => stable(v) && (lineOf(v) === lineOf(old) || v === migration || successor(v)) &&
         compareVersions(v, old) > 0 && !pack.versions[v].deprecated && ranges.every(range => accepts(range, v)) &&
         !policy.revokedPackages.includes(name + "@" + v) &&
-        matches(name + "@" + v, index).every(([id, level]) => ["LOW", "NEGLIGIBLE"].includes(level) &&
-          !previous.has(id)));
+        matches(name + "@" + v, index).every(([id, level]) => !successor(v) && ["LOW", "NEGLIGIBLE"].includes(level) &&
+          (required || !previous.has(id))));
       if (!candidates.length) return;
       const parents = {};
       for (const [parent, field] of incoming) {
@@ -153,8 +158,11 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
         ranges.push(...constraints);
       }
       if (!ranges.length) return;
-      for (const version of candidates.sort(compareVersions)) {
-        const migrating = version === migration;
+      // The smallest step that leaves nothing behind comes first, then one that only carries a low finding.
+      const leaves = v => Number(matches(name + "@" + v, index).some(finding => carried(v, finding)));
+      for (const version of candidates.sort((a, b) => leaves(a) - leaves(b) || compareVersions(a, b))) {
+        const later = version !== migration && successor(version);
+        const migrating = version === migration || later;
         if (serverTar && !migrating) continue;
         if (migrating ? !incoming.every(([parent]) => parents[parent]) : !ranges.every(range => accepts(range, version))) continue;
         const pkg = name + "@" + version;
@@ -168,10 +176,22 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
         if (["preinstall", "install", "postinstall"].some(hook => fix.scripts?.[hook] && !original.scripts?.[hook])) continue;
         const integrity = registryIntegrity(fix.dist);
         if (!/^sha(256|384|512)-/.test(integrity) || (locked.has(pkg) && locked.get(pkg) !== integrity)) continue;
-        if (migrating && (locked.has(pkg) || integrity !== review.integrity)) continue;
+        if (migrating && (locked.has(pkg) || (!later && integrity !== review.integrity))) continue;
+        const commit = later ? fix.gitHead : review?.commit;
         const gate = await dependencyAgeGate(new Map([[selector, locked.get(selector)]]), new Map([[pkg, integrity]]),
-          { meta, now, migrations: migrating ? [review] : [] });
-        if (gate.ok) return { selector, version, integrity, ...(migrating && { parents }), ...(serverTar && { serverTar }) };
+          { meta, now, migrations: migrating ? [{ source: selector, pkg, integrity, commit }] : [] });
+        if (!gate.ok) continue;
+        if (later) {
+          try {
+            await provenance({ pkg, integrity, repository: review.repository, workflow: review.workflow, commit });
+          } catch (error) {
+            log(`${pkg} can't stand in for the reviewed ${review.pkg}: ${error.message}`);
+            continue;
+          }
+        }
+        const left = matches(pkg, index).filter(finding => carried(version, finding)).map(([id]) => id);
+        return { selector, version, integrity, ...(migrating && { parents }), ...(serverTar && { serverTar }),
+          ...(later && { commit, successorOf: review.pkg }), ...(left.length && { carried: left }) };
       }
     } catch (error) {
       log("Could not verify a replacement for " + selector + ": " + error.message);

@@ -19,6 +19,7 @@ export function parsePolicy(text) {
     compareVersions(splitPackage(r.source).version, splitPackage(r.pkg).version) < 0 &&
     digest(r.sourceIntegrity) && digest(r.integrity) && r.publisher.trim() && r.previousPublisher.trim() &&
     /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(r.repository) && /^[a-f0-9]{40}$/.test(r.commit) &&
+    (r.workflow === undefined || /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(r.workflow)) &&
     Object.keys(r.parents).length && Object.entries(r.parents).every(([pkg, p]) =>
       exact(pkg) && digest(p.integrity) && p.range.trim() &&
       (!p.patch || (!p.existingPatch && /^[a-z0-9-]+\.patch$/.test(p.patch))) &&
@@ -31,6 +32,18 @@ export function parsePolicy(text) {
         hasEvidence(r) &&
         r.expires.endsWith("Z") && Number.isFinite(Date.parse(r.expires)))) throw new Error("Invalid protection.json");
   return rules;
+}
+
+/**
+ * Whether `pkg` is a later stable release, on the same major version, of the one a migration
+ * review approves. Only a review that names the release workflow reaches past its exact version,
+ * and lib/repairs.mjs still checks the release itself before using it.
+ */
+export function succeeds(review, pkg) {
+  if (review?.scope !== "migration" || !review.workflow) return false;
+  const was = splitPackage(review.pkg), next = splitPackage(pkg);
+  return next.name === was.name && /^[1-9]\d*\.\d+\.\d+$/.test(next.version) &&
+    next.version.split(".")[0] === was.version.split(".")[0] && compareVersions(next.version, was.version) > 0;
 }
 
 export const policy = parsePolicy(readFileSync(new URL("./protection.json", import.meta.url)));
@@ -131,7 +144,10 @@ export function decodeIndex(bytes) {
 // against the index at activation.
 export function reviewExpired(inventory, stagedAt, rules = policy, now = Date.now()) {
   if (!Number.isFinite(Date.parse(stagedAt))) return true;
-  return rules.reviews.some(({ scope, pkg, integrity, expires }) =>
-    (["age", "publisher", "migration"].includes(scope)) && Date.parse(expires) <= now &&
-    Date.parse(expires) > Date.parse(stagedAt) && inventory.get(pkg) === integrity);
+  return rules.reviews.some((review) => {
+    const { scope, pkg, integrity, expires } = review;
+    return (["age", "publisher", "migration"].includes(scope)) && Date.parse(expires) <= now &&
+      Date.parse(expires) > Date.parse(stagedAt) &&
+      (inventory.get(pkg) === integrity || [...inventory.keys()].some((used) => succeeds(review, used)));
+  });
 }

@@ -251,6 +251,47 @@ test("sample addresses in shown text go to a reserved name, and any that code co
   assert.equal(run('"https://api.example.com/"').out, '"https://api.example.com/"');
 });
 
+test("an address in a sentence that is only compared goes dead and is reported, and any other still stops", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-compared-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dirs = ["apps/desktop", "apps/server/src", "apps/web", "packages"];
+  for (const dir of dirs) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const file = path.join(root, "apps/server/src/a.ts");
+  const run = (text) => {
+    fs.writeFileSync(file, text);
+    const dead = defuseHosts(root, dirs, (host) => !isReservedHost(host));
+    let held = [];
+    try { checkSourceHosts(root, new Set()); } catch (error) { held = error.hosts.map(({ host }) => host); }
+    return { out: fs.readFileSync(file, "utf8"), held, compared: dead.filter(({ compared }) => compared).map(({ host }) => host) };
+  };
+  // Nightly 7124's own line, then the forms a formatter makes of it.
+  for (const text of [
+    '  if (\n    intro !==\n    "Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more)."\n  ) {\n',
+    'if (body === "See https://vercel.link/a") return true;\n',
+    "const routine = body !== 'See https://vercel.link/a' && other;\n",
+  ]) assert.deepEqual(run(text), { out: text.replace("vercel.link", "vercel.link.invalid"), held: [], compared: ["vercel.link"] }, text);
+
+  for (const text of [
+    'if (url === "https://vercel.link/a") open(url);\n', // the whole string is an address
+    'fetch("See https://vercel.link/a");\n',
+    'const text = "See https://vercel.link/a";\n',
+    'if (text = "See https://vercel.link/a") open(text);\n', // assigned
+    'const f = (x) => "See https://vercel.link/a";\n',
+    'if (n >= "See https://vercel.link/a") go();\n',
+    'if (x === "See https://vercel.link/a" + y) go();\n', // joined
+    'if (x ===\n  "See https://vercel.link/a"\n  + y) go();\n',
+    'if (x === "See https://vercel.link/a".slice(4)) go();\n',
+    'x === "See https://vercel.link/a", open("https://vercel.link/a");\n',
+    'if (x === "See https://vercel.link") go();\n', // text joined on could extend the host
+    'if (x === `See https://vercel.link/a`) go();\n',
+    'if (x === "a") open("See https://vercel.link/a");\n',
+    'if (x === "a \\" https://vercel.link/a") go();\n',
+  ]) assert.deepEqual(run(text), { out: text, held: ["vercel.link"], compared: [] }, text);
+  // One harmless use doesn't excuse another.
+  const both = run('if (x === "See https://vercel.link/a") fetch("https://vercel.link/b");\n');
+  assert.deepEqual([both.held, both.compared], [["vercel.link"], ["vercel.link"]]);
+});
+
 test("stock release downloads and paginated lookups use only the disabled base URL", () => {
   const id = "shared/no-stock-releases";
   const source =
@@ -569,13 +610,14 @@ test("the Cursor SDK worker trusts the OS's roots like the server, and a moved l
 test("the handoff adapter requires the reviewed migration, exact pin and reviewed source", () => {
   const deps = fix => makeRules({ updater: {}, build: { repairs: [fix] } }).filter(rule => rule.id.startsWith("deps/server-tar-"));
   const fix = { selector: "tar@7.5.22", version: "8.2.3", parents: {}, serverTar: true };
-  for (const change of [{ serverTar: false }, { parents: null }, { version: "8.1.9" }]) {
+  for (const change of [{ serverTar: false }, { parents: null }, { version: "7.9.0" }, { version: "9.0.0" }, { version: "8.3.0-rc.1" }, { selector: "tar@7.5.21" }]) {
     assert.equal(deps({ ...fix, ...change }).length, 0);
   }
   const [pin, adapter] = deps(fix);
   const line = '    "tar": "7.5.22",';
   assert.deepEqual(apply(pin.id, line, pin), { out: '    "tar": "8.2.3",', failures: [] });
   assert.equal(apply(pin.id, line + line, pin).failures.length, 1);
+  assert.match(apply(pin.id, line, deps({ ...fix, version: "8.3.0" })[0]).out, /"tar": "8\.3\.0"/, "a checked successor is pinned exactly too");
   assert.equal(apply(adapter.id, "unreviewed", adapter).failures.length, 1);
   // Upstream's files at 283517ff and 890b3d08. Imports may move; the reviewed code and the tar import may not.
   for (const at of ["283517ff", "890b3d08"]) {
