@@ -84,6 +84,13 @@ test("parallel tasks fall back together and always require fresh web and server 
     drifts(id, source + "\n" + source);
   }
   drifts(ids[0], '"build:desktop": "vp run --filter @t3tools/desktop build"');
+  for (const helper of ["", "node scripts/build-mac-modifier-pair.ts && "]) {
+    const command = `          "node scripts/build-browser-secret.mjs && ${helper}node scripts/build-preview-annotation-css.mjs && vp pack",\n`;
+    const desktop = `${command}        dependsOn: ["t3#build"],\n        cache: false,\n`;
+    assert.equal(applies(ids[1], desktop), `${command}        cache: false,\n`);
+    drifts(ids[1], desktop.repeat(2));
+    drifts(ids[1], desktop.replace("t3#build", "t3#other"));
+  }
   const task = applies(ids[2], `        build: {
           command: "node scripts/cli.ts build",
           dependsOn: ["@t3tools/web#build"],
@@ -272,11 +279,118 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
   ),
 );
 `;
-  assert.equal(applies(reader, source), "const layerDesktopShellEnvironment = DesktopShellEnvironment.layer;\n");
-  drifts(reader, source.replace('import("koffi")', "loadNative()"));
+  // Nightly 7124 names the registry layer once and gives it to the t3 command's installer too.
+  const shared = `import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shell";
+const layerWindowsPathRegistry = Layer.succeed(
+  WindowsPathRegistry,
+  makeWindowsPathReader(() => import("koffi")),
+);
+const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
+  Layer.provide(layerWindowsPathRegistry),
+);
+  DesktopCliCommand.layer.pipe(
+    Layer.provide(layerWindowsPathRegistry),
+`;
+  for (const shape of [source, shared]) {
+    const out = applies(reader, shape);
+    assert.match(out, /Layer\.succeed\(\s*WindowsPathRegistry,\s*undefined,\s*\)/);
+    assert.doesNotMatch(out, /koffi|makeWindowsPathReader/);
+    drifts(reader, shape.replace('import("koffi")', "loadNative()"));
+    drifts(reader, shape + 'const second = makeWindowsPathReader(() => import("koffi"));\n');
+  }
   const deps = '  "ffi-rs",\n  "koffi",\n  "@koromix/",\n  "@yuuang/",\n';
   assert.equal(applies(packages, deps), '  "ffi-rs",\n  "@yuuang/",\n');
   drifts(packages, deps.replace("@koromix/", "@other/"));
+});
+
+test("the desktop bundle never compiles the Apple Speech helper, and keeps every other build step", () => {
+  const id = "speech/no-apple-speech-build";
+  assert.equal(index.get(id), undefined);
+  const before = '          "node scripts/build-browser-secret.mjs && ';
+  const speech = "node scripts/build-apple-speech.mjs && ";
+  const after = 'node scripts/build-preview-annotation-css.mjs && vp pack",\n';
+  for (const extra of ["", "node scripts/build-mac-modifier-pair.ts && "]) {
+    assert.equal(applies(id, before + speech + extra + after), before + extra + after);
+    drifts(id, before + extra + after);
+    drifts(id, (before + speech + extra + after).repeat(2));
+  }
+  drifts(id, `${before + speech}node scripts/build-other.mjs && ${after}`);
+});
+
+test("a held update keeps its tooltip, button and popover, whatever upstream's own texts say", () => {
+  const id = "web/blacksand-sidebar-update-drift";
+  const rule = byId.get(id);
+  const edits = rule.edits.filter(({ find }) => /^ {2}const (?:tooltip|showReleaseNotesPopover) |^ {4}: runsEverything\n/.test(find));
+  assert.equal(edits.length, 3);
+  // Nightly 6787's summary, and 7124's text for a server that refused the update.
+  for (const summary of ["    ? everything.summary\n", "    ? showsRefusalOnly\n      ? gt`Update available`\n      : everything.summary\n"]) {
+    const source =
+      `  const tooltip = runsEverything\n${summary}    : showUpdateDetails;\n` +
+      "  const disabled = showCheckIcon\n    ? true\n    : runsEverything\n      ? false\n      : showUpdateDetails;\n" +
+      "  const showReleaseNotesPopover =\n    !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);\n";
+    const { out, failures } = apply(id, source, { ...rule, edits });
+    assert.deepEqual(failures, []);
+    assert.ok(out.startsWith(`  const tooltip = iconStatus === "needs-rules"\n    ? review.tooltip\n    : runsEverything\n${summary}`));
+    assert.match(out, /: iconStatus === "needs-rules" \|\| runsEverything\n {6}\? false\n/);
+    assert.match(out, /iconStatus !== "needs-rules" && !isRunningEverything && shouldUse/);
+    assert.match(out, /const showDriftPopover = !isRunningEverything && !showReleaseNotesPopover && hasDriftHold;/);
+    for (const { find } of edits) assert.equal(apply(id, source.replace(find, ""), { ...rule, edits }).failures.length, 1);
+  }
+});
+
+test("the packaged icon is ours: upstream's compiled one and its name are left out", () => {
+  const id = "desktop/app-icon-liquid-glass";
+  const rule = byId.get(id);
+  const [icon, catalog, name] = rule.edits;
+  const pin = JSON.parse(fs.readFileSync(new URL("./fixtures/pin-file-digests.json", import.meta.url), "utf8"));
+  for (const edit of [catalog, name]) assert.ok(edit.absentIn.includes(pin.files[rule.file]));
+  const source = `${icon.find}\n${catalog.find}      extendInfo: {\n${name.find}        NSOther: true,\n      },\n`;
+  const out = applies(id, source);
+  assert.equal(out, `${icon.replace}\n      extendInfo: {\n        NSOther: true,\n      },\n`);
+  drifts(id, source.replace('to: "Assets.car"', 'to: "Other.car"'));
+  drifts(id, source.replace(name.find, ""), /none of the audited upstream versions/);
+});
+
+test("vercel.link leaves the one comparison that names it, and stays unfamiliar everywhere else", (t) => {
+  const id = "server/no-vercel-link-host";
+  const rule = byId.get(id);
+  assert.equal(index.get(id), undefined);
+  const known = new Set(fs.readFileSync(new URL("../lib/known-hosts.txt", import.meta.url), "utf8").split("\n").map((line) => line.replace(/#.*/, "").trim()));
+  assert.ok(known.has("github.com"));
+  assert.ok(![...known].some((host) => host.includes("vercel.link")), "the address isn't allowed");
+
+  const intro = "The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).";
+  const source = `  const [, intro, ...lines] = body.split(/\\r?\\n/);\n  if (\n    intro !==\n    "${intro}"\n  ) {\n    return false;\n  }\n`;
+  const out = applies(id, source);
+  assert.doesNotMatch(out, /vercel\.link/);
+
+  // The same comments are recognized as before, and no others.
+  const pattern = /^ {4}!\/(.+)\/\.test\(intro \?\? ""\)$/m.exec(out);
+  assert.ok(pattern, out);
+  const routine = new RegExp(pattern[1]);
+  assert.ok(routine.test(intro));
+  for (const other of ["", `${intro} Deployment failed.`, `Failed. ${intro}`, intro.replace("latest", "failed"), intro.replace("github-learn-more", "other"), intro.replace("https:", "http:"), intro.replace("vercel.link", "a.dev/b")]) {
+    assert.ok(!routine.test(other), other);
+  }
+
+  // Changed wording or a second copy stops the update. Only the two audited files may lack it.
+  drifts(id, source.replace("latest", "newest"));
+  drifts(id, source + source);
+  drifts(id, "const other = 1;\n", /none of the audited upstream versions/);
+  const pin = JSON.parse(fs.readFileSync(new URL("./fixtures/pin-file-digests.json", import.meta.url), "utf8"));
+  assert.ok(rule.edits[0].absentIn.includes(pin.files[rule.file]));
+
+  // The host gate itself is unchanged: any real use is still held.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-vercel-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["apps/desktop", "apps/server/src", "apps/web", "packages"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const file = path.join(root, "apps/server/src/a.ts");
+  fs.writeFileSync(file, out);
+  checkSourceHosts(root, known);
+  for (const use of ['fetch("https://vercel.link/github-learn-more");\n', 'openExternal("https://vercel.link/x");\n', source]) {
+    fs.writeFileSync(file, out + use);
+    assert.throws(() => checkSourceHosts(root, known), (error) => error.needs === "maintainer" && error.hosts.some(({ host }) => host === "vercel.link"), use);
+  }
 });
 
 test("desktop background polls cannot start builds, while explicit downloads remain", () => {
@@ -298,6 +412,11 @@ test("desktop background polls cannot start builds, while explicit downloads rem
 `;
   const out = applies(id, source);
   assert.match(out, /runUpdaterCheck\(allowDowngrade, reason\)/);
+  // Nightly 7124 keeps a pending track switch's older release on offer; the reason still goes along.
+  const switching = source.replace("runUpdaterCheck(allowDowngrade)", "runUpdaterCheck(allowDowngrade || switchPending)");
+  assert.match(applies(id, switching), /runUpdaterCheck\(allowDowngrade \|\| switchPending, reason\)/);
+  drifts(id, switching.replace("switchPending", "other"));
+  drifts(id, switching + "      return yield* runUpdaterCheck(allowDowngrade).pipe(\n");
   assert.match(out, /checkForUpdates\(poller\)/);
   assert.match(out, /downloadAvailableUpdate\("explicit"\)/);
   assert.doesNotMatch(out, /downloadAvailableUpdate\("background"\)/);
