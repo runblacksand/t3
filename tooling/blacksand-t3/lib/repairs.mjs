@@ -130,7 +130,7 @@ export async function planRepairs(text, index, { meta = npmMeta, now = Date.now(
       // The sole direct pin has its own mandatory manifest and source edits.
       const review = !only && !ranges.length && policy.reviews.find(r => r.scope === "migration" &&
         r.source === selector && r.sourceIntegrity === locked.get(selector) && Date.parse(r.expires) > now);
-      if (serverTar && (review?.pkg !== "tar@8.1.9" || !incoming.length)) return;
+      if (serverTar && (review?.pkg !== "tar@8.2.3" || !incoming.length)) return;
       const migration = review && splitPackage(review.pkg).version;
       const candidates = Object.keys(pack.versions).filter(v => stable(v) && (lineOf(v) === lineOf(old) || v === migration) &&
         compareVersions(v, old) > 0 && !pack.versions[v].deprecated && ranges.every(range => accepts(range, v)) &&

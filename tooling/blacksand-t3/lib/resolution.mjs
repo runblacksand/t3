@@ -59,7 +59,7 @@ export async function checkResolution(baseText, resolvedText, { overrides = read
     migrations.push({ source: selector, pkg });
     const seen = new Set();
     const unexpected = serverTar
-      ? selector !== "tar@7.5.22" || pkg !== "tar@8.1.9" ||
+      ? selector !== "tar@7.5.22" || pkg !== "tar@8.2.3" ||
         !serverTarPin(parseLockfile(baseText), selector) || !serverTarPin(lock, pkg)
       : lock.constraints.has(pkg);
     if (unexpected || lock.patched.has(pkg) || lock.patched.has(name)) throw new Error("Unexpected migration target: " + pkg);

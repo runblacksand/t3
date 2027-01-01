@@ -368,6 +368,22 @@ export const makeRules = ({ updater, build }) => [
     ],
   },
   {
+    id: "server/no-vercel-link-host",
+    why: "A watched pull request's Vercel comment is recognized without naming vercel.link, which nothing requests",
+    file: "apps/server/src/orchestration-v2/pullRequestWatch.ts",
+    edits: [
+      {
+        find:
+          "    intro !==\n" +
+          '    "The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more)."\n',
+        replace:
+          "    !/^The latest updates on your projects\\. Learn more about \\[Vercel for GitHub\\]\\(https:\\/\\/[^\\s()/]+\\/github-learn-more\\)\\.$/.test(intro ?? \"\")\n",
+        // The signed floor's file (nightly 6720) and nightly 6787's, from before this comparison.
+        absentIn: ["a0cacd5cff2b110e16d9a3d7a422594975a7e218841427d79283db1827d6d281", "ef0d90af470333cc9b0a486692fff0ce6959d8e7cca815bea7fc9a225c5ad1c8"],
+      },
+    ],
+  },
+  {
     id: "server/build-defines-empty",
     why: "Never bake relay/Clerk/Axiom values into the server bundle",
     file: "apps/server/vite.config.ts",
@@ -1270,12 +1286,12 @@ export const makeRules = ({ updater, build }) => [
   },
 
   // ----------------------------------------- dependency & device-tool guards --
-  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.1.9") ? [
+  ...(build?.repairs?.some(fix => fix.serverTar && fix.parents && fix.selector === "tar@7.5.22" && fix.version === "8.2.3") ? [
     {
       id: "deps/server-tar-pin",
       why: "Move the server's exact tar pin with the reviewed transitive migration",
       file: "apps/server/package.json",
-      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.1.9",' }],
+      edits: [{ find: '    "tar": "7.5.22",', replace: '    "tar": "8.2.3",' }],
     },
     {
       id: "deps/server-tar-handoff",
@@ -1286,8 +1302,11 @@ export const makeRules = ({ updater, build }) => [
         // Only plain imports, tar among them, may stand above the reviewed code.
         const [imports] = /^(?:\n*import (?:[\w*{][^;"'()]* from )?"[^"\n]+";\n)*/.exec(source);
         const body = source.slice(imports.length);
-        if (!imports.includes('\nimport * as Tar from "tar";\n') || createHash("sha256").update(body).digest("hex") !==
-            "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2") {
+        if (!imports.includes('\nimport * as Tar from "tar";\n') || ![
+          "e7c78dff7ebdccea4c48eed38d85d81c813bbe3b9c9afdd737937eee31093ef2", // the signed floor's, nightly 6720
+          // Nightly 7124 may gzip the upload. Node unpacks it, size-capped, before tar sees plain bytes.
+          "3b83b711353b260d103208520e0b8c15bbe8e896f054c25d2fd8675d9bf7d461",
+        ].includes(createHash("sha256").update(body).digest("hex"))) {
           throw new RuleDrift("Unreviewed tar handoff implementation", { file });
         }
         return source
@@ -1525,12 +1544,13 @@ export const makeRules = ({ updater, build }) => [
         replace: 'import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";\nimport * as HttpClient from "effect/http/HttpClient";\n',
       },
       {
-        find: "DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);\n",
+        // Nightly 7124 runs the same root through its own runner (DesktopLifecycle.makeRunMain).
+        find: /DesktopApp\.program\.pipe\(Effect\.provide\(layerDesktopRuntime\), (NodeRuntime|desktopMain)\.runMain\);\n/,
         replace:
           "DesktopApp.program.pipe(\n" +
           "  Effect.provide(layerDesktopRuntime),\n" +
           "  Effect.provideService(HttpClient.TracerPropagationEnabled, false),\n" +
-          "  NodeRuntime.runMain,\n" +
+          "  $1.runMain,\n" +
           ");\n",
       },
     ],
@@ -1576,8 +1596,8 @@ export const makeRules = ({ updater, build }) => [
           "    ).pipe(",
       },
       {
-        find: "      return yield* runUpdaterCheck(allowDowngrade).pipe(\n",
-        replace: "      return yield* runUpdaterCheck(allowDowngrade, reason).pipe(\n",
+        find: /      return yield\* runUpdaterCheck\((allowDowngrade(?: \|\| switchPending)?)\)\.pipe\(\n/,
+        replace: "      return yield* runUpdaterCheck($1, reason).pipe(\n",
       },
       {
         find: /checkForUpdates\(\s*"channel-change",\s*"held"/,
@@ -1694,19 +1714,12 @@ export const makeRules = ({ updater, build }) => [
     why: "Use the default absent registry reader on macOS and Linux so the desktop bundle never imports koffi",
     file: "apps/desktop/src/main.ts",
     edits: [
-      { find: 'import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shell";\n', replace: "" },
       {
-        find:
-          "const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(\n" +
-          "  Layer.provide(\n" +
-          "    Layer.succeed(\n" +
-          "      WindowsPathRegistry,\n" +
-          '      makeWindowsPathReader(() => import("koffi")),\n' +
-          "    ),\n" +
-          "  ),\n" +
-          ");\n",
-        replace: "const layerDesktopShellEnvironment = DesktopShellEnvironment.layer;\n",
+        find: 'import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shell";\n',
+        replace: 'import { WindowsPathRegistry } from "@t3tools/shared/shell";\n',
       },
+      // `undefined` is the registry's own default. Every layer that shares it gets no reader.
+      { find: 'makeWindowsPathReader(() => import("koffi"))', replace: "undefined" },
     ],
   },
   {
@@ -1872,8 +1885,9 @@ export const makeRules = ({ updater, build }) => [
     file: "apps/desktop/vite.config.ts",
     edits: [
       {
-        find: '"node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",',
-        replace: '"node scripts/build-browser-secret.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",',
+        // Nightly 7124 also builds SnapShot's modifier-key helper here; that step stays.
+        find: /("node scripts\/build-browser-secret\.mjs && )node scripts\/build-apple-speech\.mjs && ((?:node scripts\/build-mac-modifier-pair\.ts && )?node scripts\/build-preview-annotation-css\.mjs && vp pack",)/,
+        replace: "$1$2",
       },
     ],
   },
@@ -1941,11 +1955,9 @@ export const makeRules = ({ updater, build }) => [
     file: "apps/desktop/vite.config.ts",
     edits: [
       {
-        find: `"node scripts/build-browser-secret.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",
-        dependsOn: ["t3#build"],
-        cache: false,`,
-        replace: `"node scripts/build-browser-secret.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",
-        cache: false,`,
+        // The modifier-key helper nightly 7124 added reads source only, like the other steps.
+        find: /("node scripts\/build-browser-secret\.mjs && (?:node scripts\/build-mac-modifier-pair\.ts && )?node scripts\/build-preview-annotation-css\.mjs && vp pack",\n) {8}dependsOn: \["t3#build"\],\n( {8}cache: false,)/,
+        replace: "$1$2",
       },
     ],
   },
@@ -2210,7 +2222,31 @@ export const makeRules = ({ updater, build }) => [
     id: "desktop/app-icon-liquid-glass",
     why: "Package the layered icon when lib/build.mjs found Xcode 26+; otherwise the flat icns",
     file: "scripts/build-desktop-artifact.ts",
-    edits: [{ find: '      icon: "icon.icns",', replace: '      icon: process.env.BLACKSAND_T3_MAC_ICON ?? "icon.icns",' }],
+    edits: [
+      { find: '      icon: "icon.icns",', replace: '      icon: process.env.BLACKSAND_T3_MAC_ICON ?? "icon.icns",' },
+      // Since nightly 7124 upstream packs its own compiled icon, which macOS 26 shows instead of
+      // ours. Without it electron-builder names and packs the one it compiles from our layers.
+      ...[
+        "      // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.\n" +
+          "      extraResources: [\n" +
+          "        {\n" +
+          "          from: path.join(\n" +
+          "            repoRoot,\n" +
+          '            "assets",\n' +
+          '            updateChannel === "nightly" ? "nightly" : "prod",\n' +
+          '            "Assets.car",\n' +
+          "          ),\n" +
+          '          to: "Assets.car",\n' +
+          "        },\n" +
+          "      ],\n",
+        '        CFBundleIconName: "app-icon",\n',
+      ].map((find) => ({
+        find,
+        replace: "",
+        // The signed floor's file (nightly 6720) and nightly 6787's, from before that icon.
+        absentIn: ["322c98c616309ae6c10e1f5a7997376d132b29fd455c1b86156ea30a8717ff94", "c0683c0e88bffd3761bcdee105b663e72e7e8fa9dd8beca87ee6e523debe10ff"],
+      })),
+    ],
   },
   ...[
     ["flat-stable", "assets/prod/black-macos-1024.png", "backdrop-macos-1024.png", "The flat icon where Liquid Glass isn't available"],
@@ -2684,6 +2720,13 @@ export const makeRules = ({ updater, build }) => [
           "  const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);\n" +
           "  const [driftPopoverOpen, setDriftPopoverOpen] = useState(false);\n",
       },
+      // Nightly 7124 split the provider check's state. The hold's "check again" drives either one.
+      shapes(
+        ...[
+          ['  const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);\n', '(on: boolean) => setProviderCheck(on ? "button" : null)'],
+          ["  const [isCheckingProviders, setIsCheckingProviders] = useState(false);\n", "setIsCheckingProviders"],
+        ].map(([find, setter]) => ({ find, replace: `${find}  const setHoldCheckingProviders = ${setter};\n` })),
+      ),
       {
         find:
           "  const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({\n" +
@@ -2712,47 +2755,18 @@ export const makeRules = ({ updater, build }) => [
         replace: '        status={compactHold ? "acknowledged" : iconStatus}\n',
       },
       {
+        find: "  const tooltip = runsEverything\n",
+        replace: '  const tooltip = iconStatus === "needs-rules"\n    ? review.tooltip\n    : runsEverything\n',
+      },
+      {
+        find: "    : runsEverything\n      ? false\n",
+        replace: '    : iconStatus === "needs-rules" || runsEverything\n      ? false\n',
+      },
+      {
         find:
-          "  const tooltip = runsEverything\n" +
-          "    ? everything.summary\n" +
-          "    : showUpdateDetails\n" +
-          "      ? state\n" +
-          "        ? getDesktopUpdateButtonTooltip(state, messages)\n" +
-          "        : gt`Update available`\n" +
-          "      : showCheckIcon\n" +
-          "        ? gt`Checking for updates…`\n" +
-          "        : (idleTooltip?.title ?? gt`Check for updates`);\n" +
-          "  const disabled = showCheckIcon\n" +
-          "    ? true\n" +
-          "    : runsEverything\n" +
-          "      ? false\n" +
-          "      : showUpdateDetails\n" +
-          "        ? isDesktopUpdateButtonDisabled(state)\n" +
-          "        : !canCheckForUpdate(state);\n" +
-          "  const isInteractionDisabled = disabled || isActionPending || isRunningEverything;\n" +
           "  const showReleaseNotesPopover =\n" +
           "    !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);\n",
         replace:
-          "  const tooltip =\n" +
-          '    iconStatus === "needs-rules"\n' +
-          '      ? review.tooltip\n' +
-          "      : runsEverything\n" +
-          "        ? everything.summary\n" +
-          "        : showUpdateDetails\n" +
-          "          ? state\n" +
-          "            ? getDesktopUpdateButtonTooltip(state, messages)\n" +
-          "            : gt`Update available`\n" +
-          "          : showCheckIcon\n" +
-          "            ? gt`Checking for updates…`\n" +
-          "            : (idleTooltip?.title ?? gt`Check for updates`);\n" +
-          "  const disabled = showCheckIcon\n" +
-          "    ? true\n" +
-          '    : iconStatus === "needs-rules" || runsEverything\n' +
-          "      ? false\n" +
-          "      : showUpdateDetails\n" +
-          "        ? isDesktopUpdateButtonDisabled(state)\n" +
-          "        : !canCheckForUpdate(state);\n" +
-          "  const isInteractionDisabled = disabled || isActionPending || isRunningEverything;\n" +
           "  const showReleaseNotesPopover =\n" +
           '    iconStatus !== "needs-rules" && !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);\n' +
           "  const showDriftPopover = !isRunningEverything && !showReleaseNotesPopover && hasDriftHold;\n",
@@ -2945,10 +2959,10 @@ export const makeRules = ({ updater, build }) => [
           "                          setCheckAnimationKey((key) => key + 1);\n" +
           "                        }\n" +
           "                        setIsActionPending(true);\n" +
-          '                        setProviderCheck("button");\n' +
+          '                        setHoldCheckingProviders(true);\n' +
           "                        void Promise.allSettled([\n" +
           "                          bridge.checkForUpdate(),\n" +
-          "                          checkProviderUpdates().finally(() => setProviderCheck(null)),\n" +
+          "                          checkProviderUpdates().finally(() => setHoldCheckingProviders(false)),\n" +
           "                        ]).then(() => setIsActionPending(false));\n" +
           "                      }}\n" +
           "                    />\n" +

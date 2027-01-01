@@ -86,6 +86,10 @@ test("the desktop app's root runs with trace propagation off", () => {
     out,
     /\nDesktopApp\.program\.pipe\(\n {2}Effect\.provide\(layerDesktopRuntime\),\n {2}Effect\.provideService\(HttpClient\.TracerPropagationEnabled, false\),\n {2}NodeRuntime\.runMain,\n\);\n$/,
   );
+  // Nightly 7124 starts the same root with the desktop's own runner.
+  const own = apply([DESKTOP], byId(DESKTOP).file, DESKTOP_MAIN.replace("NodeRuntime.runMain);", "desktopMain.runMain);"));
+  assert.deepEqual(own.failures, []);
+  assert.match(own.out, /\n {2}Effect\.provideService\(HttpClient\.TracerPropagationEnabled, false\),\n {2}desktopMain\.runMain,\n\);\n$/);
 });
 
 test("the rules stop when upstream's code moves", () => {
@@ -100,6 +104,8 @@ test("the rules stop when upstream's code moves", () => {
   for (const [from, to] of [
     ['import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";\n', ""],
     ["DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);\n", "NodeRuntime.runMain(DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime)));\n"],
+    ["NodeRuntime.runMain);", "otherMain.runMain);"],
+    ["NodeRuntime.runMain);", "Effect.andThen(more), desktopMain.runMain);"],
   ]) {
     assert.equal(apply([DESKTOP], byId(DESKTOP).file, DESKTOP_MAIN.replace(from, to)).failures.length, 1, to);
   }
